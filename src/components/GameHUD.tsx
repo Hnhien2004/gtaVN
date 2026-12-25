@@ -1,0 +1,933 @@
+import {
+  Camera,
+  Car,
+  Crosshair,
+  Flame,
+  Hand,
+  Heart,
+  Lightbulb,
+  Moon,
+  Pause,
+  Play,
+  Radio,
+  RotateCcw,
+  Settings,
+  ShieldAlert,
+  Star,
+  Store,
+  Sun,
+  Sunset,
+  Truck,
+  Users,
+  Volume2,
+  VolumeX,
+  Wrench,
+  Zap,
+} from 'lucide-react';
+import { formatKeyCode, GameSettings } from '../game/settings';
+import {
+  CHARACTERS,
+  HudSnapshot,
+  MinimapFrame,
+  RADIO_STATIONS,
+  TimeOfDay,
+  TouchInputState,
+  WeaponId,
+  WEAPONS,
+} from '../game/types';
+import { Minimap } from './Minimap';
+
+interface GameHUDProps {
+  hud: HudSnapshot;
+  settings: GameSettings;
+  getMinimapFrame: () => MinimapFrame | null;
+  onPauseToggle: () => void;
+  onOpenSettings: () => void;
+  onMuteToggle: () => void;
+  onCycleRadio: () => void;
+  onToggleHeadlights: () => void;
+  onReload: () => void;
+  onTimeChange: (mode: TimeOfDay) => void;
+  onWeaponChange: (w: WeaponId) => void;
+  onRestart: () => void;
+  onVehicleToggle: () => void;
+  onStartMission: () => void;
+  onTriggerChase: () => void;
+  onSwitchCharacter: () => void;
+  onCycleCamera: () => void;
+  onSummonVehicle: () => void;
+  onToggleFocus: () => void;
+  onStartRobbery: () => void;
+  onSetWeaponWheel: (open: boolean) => void;
+  onTouchChange: (partial: Partial<TouchInputState>) => void;
+}
+
+const NEXT_TIME: Record<TimeOfDay, TimeOfDay> = {
+  sunset: 'day',
+  day: 'night',
+  night: 'sunset',
+};
+
+const TIME_LABEL: Record<TimeOfDay, string> = {
+  sunset: 'Hoàng Hôn',
+  day: 'Ban Ngày',
+  night: 'Đêm Neon',
+};
+
+const CAM_LABEL = {
+  chase: 'Góc Gần',
+  far: 'Góc Xa',
+  hood: 'Mui Xe',
+};
+
+export function GameHUD({
+  hud,
+  settings,
+  getMinimapFrame,
+  onPauseToggle,
+  onOpenSettings,
+  onMuteToggle,
+  onCycleRadio,
+  onToggleHeadlights,
+  onReload,
+  onTimeChange,
+  onWeaponChange,
+  onRestart,
+  onVehicleToggle,
+  onStartMission,
+  onTriggerChase,
+  onSwitchCharacter,
+  onCycleCamera,
+  onSummonVehicle,
+  onToggleFocus,
+  onStartRobbery,
+  onSetWeaponWheel,
+  onTouchChange,
+}: GameHUDProps) {
+  const radioInfo = RADIO_STATIONS.find((r) => r.id === hud.radioStation) ?? RADIO_STATIONS[0];
+  const weaponInfo = WEAPONS[hud.weapon];
+  const charInfo = CHARACTERS[hud.character];
+  const TimeIcon = hud.timeOfDay === 'sunset' ? Sunset : hud.timeOfDay === 'day' ? Sun : Moon;
+  const kb = settings.keybinds;
+
+  return (
+    <div className="pointer-events-none fixed inset-0 z-10 overflow-hidden">
+      {/* Subtle cyan screen edge vignette during Focus slow-mo */}
+      {hud.focusActive && (
+        <div
+          className="pointer-events-none fixed inset-0"
+          style={{
+            boxShadow: 'inset 0 0 110px rgba(38, 232, 255, 0.36)',
+          }}
+        />
+      )}
+
+      {/* Pointer Lock Escape Hint */}
+      {hud.phase === 'playing' && hud.pointerLocked && (
+        <div className="pointer-events-none fixed left-1/2 top-16 -translate-x-1/2 rounded bg-[#100d1a]/82 px-3 py-1 text-[11px] font-medium text-white/75">
+          Nhấn Esc để mở khóa chuột
+        </div>
+      )}
+
+      {/* Dynamic Center Reticle (tightens during ADS) & Hitmarker */}
+      {hud.phase === 'playing' && settings.showReticle && (
+        <div className="pointer-events-none fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
+          <div className="relative h-8 w-8">
+            <div
+              className={`absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full transition-all duration-100 ${
+                hud.isAiming
+                  ? 'h-1.5 w-1.5 bg-[#ff4f7a] ring-1 ring-white/80'
+                  : 'h-1 w-1 bg-white/85'
+              }`}
+            />
+            {hud.isAiming && (
+              <>
+                <span className="absolute left-1/2 top-0.5 h-2 w-0.5 -translate-x-1/2 bg-white/85" />
+                <span className="absolute bottom-0.5 left-1/2 h-2 w-0.5 -translate-x-1/2 bg-white/85" />
+                <span className="absolute left-0.5 top-1/2 h-0.5 w-2 -translate-y-1/2 bg-white/85" />
+                <span className="absolute right-0.5 top-1/2 h-0.5 w-2 -translate-y-1/2 bg-white/85" />
+              </>
+            )}
+            {hud.hitmarkerActive && (
+              <>
+                <span className="absolute left-1 top-1 h-2 w-0.5 rotate-[-45deg] bg-[#ff4f7a]" />
+                <span className="absolute right-1 top-1 h-2 w-0.5 rotate-[45deg] bg-[#ff4f7a]" />
+                <span className="absolute bottom-1 left-1 h-2 w-0.5 rotate-[45deg] bg-[#ff4f7a]" />
+                <span className="absolute bottom-1 right-1 h-2 w-0.5 rotate-[-45deg] bg-[#ff4f7a]" />
+              </>
+            )}
+          </div>
+          {hud.isReloading && (
+            <div className="mt-1 whitespace-nowrap text-center text-[10px] font-bold uppercase tracking-wider text-[#ffd26d]">
+              Nạp đạn...
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* GTA 5 Lock-On Target Reticle (Right-Click Target Lock) */}
+      {hud.phase === 'playing' && hud.lockedTarget && (
+        <div
+          className="pointer-events-none fixed z-10 -translate-x-1/2 -translate-y-1/2"
+          style={{
+            left: `${hud.lockedTarget.x}px`,
+            top: `${hud.lockedTarget.y}px`,
+          }}
+        >
+          <div className="relative h-11 w-11">
+            {/* Corner brackets */}
+            <span
+              className="absolute left-0 top-0 h-2.5 w-2.5 border-l-2 border-t-2"
+              style={{ borderColor: hud.lockedTarget.isEnemy ? '#ff3b5c' : '#ffd26d' }}
+            />
+            <span
+              className="absolute right-0 top-0 h-2.5 w-2.5 border-r-2 border-t-2"
+              style={{ borderColor: hud.lockedTarget.isEnemy ? '#ff3b5c' : '#ffd26d' }}
+            />
+            <span
+              className="absolute bottom-0 left-0 h-2.5 w-2.5 border-b-2 border-l-2"
+              style={{ borderColor: hud.lockedTarget.isEnemy ? '#ff3b5c' : '#ffd26d' }}
+            />
+            <span
+              className="absolute bottom-0 right-0 h-2.5 w-2.5 border-b-2 border-r-2"
+              style={{ borderColor: hud.lockedTarget.isEnemy ? '#ff3b5c' : '#ffd26d' }}
+            />
+            <span
+              className="absolute left-1/2 top-1/2 h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full"
+              style={{ backgroundColor: hud.lockedTarget.isEnemy ? '#ff3b5c' : '#ffd26d' }}
+            />
+          </div>
+          <div className="mt-1 flex flex-col items-center gap-0.5">
+            <div className="h-1 w-12 overflow-hidden rounded bg-black/70 ring-1 ring-white/20">
+              <div
+                className="h-full transition-[width] duration-75"
+                style={{
+                  width: `${Math.round(hud.lockedTarget.hpRatio * 100)}%`,
+                  backgroundColor: hud.lockedTarget.isEnemy ? '#ff3b5c' : '#ffd26d',
+                }}
+              />
+            </div>
+            <div className="whitespace-nowrap rounded bg-[#100d1a]/88 px-1.5 py-0.5 text-[10px] font-semibold text-white/95">
+              {hud.lockedTarget.label} · {hud.lockedTarget.dist}m
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Top-Left: Lucia / Jason Dual Protagonist Switch + ViceTok Live Feed */}
+      <div className="pointer-events-auto absolute left-4 top-4 flex flex-col items-start gap-2">
+        <div className="flex items-center gap-1 rounded-lg border border-white/15 bg-[#100d1a]/84 p-1">
+          {(['lucia', 'jason'] as const).map((cid) => {
+            const active = hud.character === cid;
+            const info = CHARACTERS[cid];
+            return (
+              <button
+                key={cid}
+                type="button"
+                onClick={() => {
+                  if (!active) onSwitchCharacter();
+                }}
+                title={`${info.name} (${info.perk}) · Phím Tab`}
+                className={`flex items-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                  active
+                    ? cid === 'lucia'
+                      ? 'bg-[#ff4f7a] text-white'
+                      : 'bg-[#199fb5] text-white'
+                    : 'text-white/65 hover:text-white'
+                }`}
+              >
+                <Users className="h-3.5 w-3.5" />
+                <span>{info.name}</span>
+              </button>
+            );
+          })}
+          <span className="hidden px-2 text-[11px] text-white/55 sm:inline">{charInfo.perk}</span>
+        </div>
+
+        {/* Followers & Cash Truck radar note */}
+        <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 rounded-md border border-white/10 bg-[#100d1a]/80 px-2.5 py-1 text-[11px] text-white/85">
+            <Heart className="h-3 w-3 fill-[#ff4f7a] text-[#ff4f7a]" />
+            <span className="font-mono-num font-semibold">
+              {hud.followers >= 1000
+                ? `${(hud.followers / 1000).toFixed(1)}K`
+                : hud.followers}
+            </span>
+            <span className="text-white/50">ViceTok</span>
+          </div>
+          {hud.cashTruckDist !== null && hud.cashTruckDist < 180 && (
+            <div className="flex items-center gap-1 rounded-md border border-[#fbbf24]/45 bg-[#1a1308]/88 px-2 py-1 text-[11px] font-semibold text-[#fbbf24]">
+              <Truck className="h-3 w-3" />
+              <span className="font-mono-num">Xe tiền {hud.cashTruckDist}m</span>
+            </div>
+          )}
+        </div>
+
+        {/* Live Viral Feed Card */}
+        {hud.viceTok && (
+          <div
+            key={hud.viceTok.id}
+            className="toast-enter pointer-events-none max-w-[260px] rounded-lg border border-[#ff4f7a]/45 bg-[#120d1e]/92 px-3 py-2 shadow-lg"
+          >
+            <div className="flex items-center justify-between gap-2 text-[10px] font-bold">
+              <span className="text-[#38e8ff]">{hud.viceTok.handle}</span>
+              <span className="font-mono-num text-[#ff6b81]">♥ {hud.viceTok.likes}</span>
+            </div>
+            <p className="mt-0.5 text-xs font-medium leading-snug text-white">
+              {hud.viceTok.caption}
+            </p>
+          </div>
+        )}
+      </div>
+
+      {/* Top-Center: Active Mission Banner OR Toast */}
+      <div className="absolute left-1/2 top-4 flex w-full max-w-md -translate-x-1/2 flex-col items-center gap-2 px-4 pt-12 sm:pt-0">
+        {hud.activeMission && (
+          <div className="w-full rounded-lg border border-white/20 bg-[#100d1a]/88 px-4 py-2.5 text-center shadow-lg">
+            <div className="flex items-center justify-between text-xs font-medium text-[#ffd26d]">
+              <span className="truncate">{hud.activeMission.title}</span>
+              <span className="font-mono-num shrink-0 pl-2">
+                {Math.ceil(hud.activeMission.timeLeft)}s
+                {hud.activeMission.type !== 'escape' ? ` · ${hud.activeMission.targetDist}m` : ''}
+              </span>
+            </div>
+            <p className="mt-1 text-sm font-medium text-white">{hud.activeMission.objective}</p>
+          </div>
+        )}
+
+        {hud.toast && (
+          <div
+            key={hud.toast.id}
+            className="toast-enter rounded-lg border border-white/15 bg-[#100d1a]/92 px-4 py-2 text-center shadow-lg"
+          >
+            <div
+              className={`font-display text-sm font-bold ${
+                hud.toast.tone === 'cash'
+                  ? 'text-[#f7c948]'
+                  : hud.toast.tone === 'warn'
+                    ? 'text-[#ff5c7a]'
+                    : hud.toast.tone === 'mission'
+                      ? 'text-[#38e8ff]'
+                      : 'text-white'
+              }`}
+            >
+              {hud.toast.title}
+            </div>
+            {hud.toast.subtitle && (
+              <div className="mt-0.5 text-xs text-white/75">{hud.toast.subtitle}</div>
+            )}
+          </div>
+        )}
+
+        {hud.bustedProgress > 0.05 && (
+          <div className="w-56 rounded-lg border border-[#ff4f6d]/60 bg-[#1a0b12]/90 p-2 text-center">
+            <div className="font-display text-xs font-bold tracking-wider text-[#ff4f6d]">
+              ĐANG BỊ VÂY BẮT!
+            </div>
+            <div className="mt-1 h-1.5 w-full overflow-hidden rounded bg-white/15">
+              <div
+                className="h-full bg-[#ff4f6d]"
+                style={{ width: `${Math.min(100, Math.round(hud.bustedProgress * 100))}%` }}
+              />
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Top-Right: Controls Strip, Wanted Stars, Cash, 3-Weapon Switch */}
+      <div className="pointer-events-auto absolute right-4 top-4 flex flex-col items-end gap-2">
+        <div className="flex items-center gap-1 rounded-lg border border-white/15 bg-[#100d1a]/84 p-1">
+          <button
+            type="button"
+            onClick={onCycleCamera}
+            title="Đổi góc nhìn camera (V)"
+            className="flex h-8 items-center gap-1 rounded px-2 text-xs text-white/80 hover:bg-white/10 hover:text-white whitespace-nowrap cursor-pointer"
+          >
+            <Camera className="h-3.5 w-3.5" />
+            <span className="hidden lg:inline">{CAM_LABEL[hud.cameraMode]}</span>
+          </button>
+          <button
+            type="button"
+            onClick={onSummonVehicle}
+            title="Gọi siêu xe Cheetah GT (G)"
+            className="flex h-8 items-center gap-1 rounded px-2 text-xs text-[#38e8ff] hover:bg-white/10 whitespace-nowrap cursor-pointer"
+          >
+            <Car className="h-3.5 w-3.5" />
+            <span className="hidden lg:inline">Gọi Xe</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onTimeChange(NEXT_TIME[hud.timeOfDay])}
+            title={`Đổi thời gian (${TIME_LABEL[hud.timeOfDay]})`}
+            className="flex h-8 items-center gap-1 rounded px-2 text-xs text-white/80 hover:bg-white/10 hover:text-white whitespace-nowrap cursor-pointer"
+          >
+            <TimeIcon className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">{TIME_LABEL[hud.timeOfDay]}</span>
+          </button>
+          <button
+            type="button"
+            onClick={onTriggerChase}
+            title="Kích hoạt truy đuổi cảnh sát"
+            className="flex h-8 items-center gap-1 rounded px-2 text-xs text-[#ff6b81] hover:bg-white/10 whitespace-nowrap cursor-pointer"
+          >
+            <ShieldAlert className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Truy Nã</span>
+          </button>
+          <button
+            type="button"
+            onClick={onMuteToggle}
+            title={hud.muted ? 'Bật âm thanh (M)' : 'Tắt âm thanh (M)'}
+            className="flex h-8 w-8 items-center justify-center rounded text-white/80 hover:bg-white/10 hover:text-white cursor-pointer"
+          >
+            {hud.muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+          </button>
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            title="Cài đặt game"
+            className="flex h-8 w-8 items-center justify-center rounded text-white/80 hover:bg-white/10 hover:text-white cursor-pointer"
+          >
+            <Settings className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={onPauseToggle}
+            title="Tạm dừng (Esc / P)"
+            className="flex h-8 w-8 items-center justify-center rounded text-white/80 hover:bg-white/10 hover:text-white cursor-pointer"
+          >
+            <Pause className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Wanted Stars & GTA 6 Escape Tier Bar */}
+        <div className="flex flex-col items-end gap-1 rounded-lg border border-white/10 bg-[#100d1a]/78 px-2.5 py-1.5">
+          <div className="flex items-center gap-1">
+            {[1, 2, 3, 4, 5].map((starIdx) => {
+              const active = starIdx <= hud.wantedStars;
+              return (
+                <Star
+                  key={starIdx}
+                  className={`h-5 w-5 ${
+                    active
+                      ? hud.wantedCooling
+                        ? 'wanted-cooldown fill-[#ffd26d] text-[#ffd26d]'
+                        : 'wanted-flash fill-current'
+                      : 'text-white/20'
+                  }`}
+                />
+              );
+            })}
+          </div>
+          {hud.wantedStars > 0 && (
+            <div className="flex w-full flex-col gap-0.5">
+              <div className="flex items-center justify-between gap-2 text-[10px] font-semibold tracking-wide">
+                <span className={hud.wantedCooling ? 'text-[#ffd26d]' : 'text-[#ff5a7a]'}>
+                  {hud.wantedCooling ? 'Đang cắt đuôi...' : hud.wantedTierLabel}
+                </span>
+                {hud.wantedCooling && (
+                  <span className="font-mono-num text-[#ffd26d]">
+                    {Math.round(hud.wantedCooldownProgress * 100)}%
+                  </span>
+                )}
+              </div>
+              {hud.wantedCooling && (
+                <div className="h-1 w-full overflow-hidden rounded-full bg-white/15">
+                  <div
+                    className="h-full bg-[#ffd26d] transition-all duration-100"
+                    style={{ width: `${Math.min(100, Math.round(hud.wantedCooldownProgress * 100))}%` }}
+                  />
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Cash Counter */}
+        <div className="font-mono-num rounded-lg border border-white/10 bg-[#100d1a]/82 px-3 py-1 text-2xl font-bold tracking-tight text-[#4ade80]">
+          ${hud.cash.toLocaleString('en-US')}
+        </div>
+
+        {/* 4-Slot Weapon Selector (Unarmed + 3 Guns, Mouse Wheel) */}
+        <div className="flex items-center gap-1 rounded-lg border border-white/10 bg-[#100d1a]/82 p-1">
+          {(['unarmed', 'pistol', 'smg', 'rifle'] as const).map((wId, idx) => {
+            const isMelee = wId === 'unarmed';
+            const Icon = isMelee ? Hand : Crosshair;
+            const label = isMelee ? 'Đấm' : wId === 'pistol' ? 'Lục' : wId === 'smg' ? 'SMG' : 'AR';
+            return (
+              <button
+                key={wId}
+                type="button"
+                onClick={() => onWeaponChange(wId)}
+                className={`flex items-center gap-1 rounded px-2 py-1 text-xs font-medium whitespace-nowrap cursor-pointer ${
+                  hud.weapon === wId ? 'bg-[#ff4f7a] text-white' : 'text-white/65 hover:text-white'
+                }`}
+              >
+                <Icon className="h-3 w-3" />
+                <span>
+                  {idx}. {label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        <div className="flex items-center gap-2 rounded-md border border-white/10 bg-[#100d1a]/78 px-2.5 py-1 text-[11px] text-white/85">
+          <span>{weaponInfo.name}</span>
+          <span aria-hidden="true">·</span>
+          {hud.weapon === 'unarmed' ? (
+            <span className="font-semibold text-[#ffd26d]">Chuột trái: Đấm</span>
+          ) : (
+            <button
+              type="button"
+              onClick={onReload}
+              className="font-mono-num font-semibold text-[#ffd26d] hover:text-white cursor-pointer"
+              title={`Nạp đạn (${formatKeyCode(kb.reload)})`}
+            >
+              {hud.isReloading ? 'NẠP ĐẠN...' : `${hud.magAmmo} / ${hud.magSize} · ∞`}
+            </button>
+          )}
+          <span aria-hidden="true">·</span>
+          <button
+            type="button"
+            onClick={() => onSetWeaponWheel(!hud.weaponWheelOpen)}
+            className="font-semibold text-[#38e8ff] hover:text-white cursor-pointer"
+            title="Mở Bánh Xe Vũ Khí (Giữ phím B)"
+          >
+            Bánh xe [B]
+          </button>
+        </div>
+      </div>
+
+      {/* Bottom-Left: Live Radar Minimap + Health / Armor / Focus Bars */}
+      <div className="absolute bottom-4 left-4 flex flex-col gap-1.5">
+        {settings.showMinimap && <Minimap getFrame={getMinimapFrame} />}
+        <div className="flex w-[176px] gap-1 sm:w-[186px]">
+          <div className="h-2.5 flex-1 overflow-hidden rounded border border-white/15 bg-[#100d1a]/90" title="Máu">
+            <div
+              className="h-full transition-[width] duration-150"
+              style={{
+                width: `${hud.health}%`,
+                background: hud.health < 30 ? '#ff3b5c' : '#34d399',
+              }}
+            />
+          </div>
+          <div className="h-2.5 w-12 overflow-hidden rounded border border-white/15 bg-[#100d1a]/90" title="Giáp">
+            <div
+              className="h-full bg-[#38bdf8] transition-[width] duration-150"
+              style={{ width: `${hud.armor}%` }}
+            />
+          </div>
+          <div
+            className="h-2.5 w-12 overflow-hidden rounded border border-white/15 bg-[#100d1a]/90"
+            title={`Focus Chậm (${formatKeyCode(kb.focus)})`}
+          >
+            <div
+              className="h-full bg-[#fbbf24] transition-[width] duration-150"
+              style={{ width: `${hud.focus}%` }}
+            />
+          </div>
+        </div>
+        {!hud.inVehicle && (
+          <div className="h-1.5 w-[176px] overflow-hidden rounded border border-white/10 bg-[#100d1a]/85 sm:w-[186px]" title="Thể lực chạy nhanh">
+            <div
+              className="h-full bg-[#a3e635] transition-[width] duration-100"
+              style={{ width: `${hud.stamina}%` }}
+            />
+          </div>
+        )}
+        <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-white/85 drop-shadow">
+          <div className="flex items-center gap-1.5 truncate">
+            <span className="truncate">{hud.districtName}</span>
+            {hud.isCrouching && (
+              <span className="rounded bg-[#38e8ff]/20 px-1 text-[10px] font-bold text-[#38e8ff]">
+                CÚI
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={onToggleFocus}
+            className="pointer-events-auto flex shrink-0 items-center gap-0.5 text-[#fbbf24] hover:text-white cursor-pointer"
+          >
+            <Zap className="h-3 w-3" />
+            <span>[{formatKeyCode(kb.focus)}]</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Contextual Action Prompts (Bottom Center) */}
+      {(hud.nearbyMission || hud.canEnterVehicle || hud.nearGarage || hud.nearbyStore || hud.activeRobbery) && (
+        <div className="pointer-events-auto absolute bottom-6 left-1/2 flex -translate-x-1/2 flex-col items-center gap-2">
+          {hud.activeRobbery && (
+            <div className="w-64 rounded-lg border border-[#ffc83d]/70 bg-[#1a1308]/95 px-4 py-2.5 text-center shadow-xl">
+              <div className="flex items-center justify-between text-xs font-bold text-[#ffc83d]">
+                <span className="truncate">Đang cướp {hud.activeRobbery.name}</span>
+                <span className="font-mono-num shrink-0 pl-2">
+                  +${hud.activeRobbery.reward.toLocaleString('en-US')}
+                </span>
+              </div>
+              <div className="mt-1.5 h-2 w-full overflow-hidden rounded bg-white/15">
+                <div
+                  className="h-full bg-gradient-to-r from-[#ff4f7a] to-[#ffc83d] transition-[width] duration-75"
+                  style={{ width: `${Math.round(hud.activeRobbery.progress * 100)}%` }}
+                />
+              </div>
+            </div>
+          )}
+          <div className="flex items-center gap-2">
+            {hud.nearGarage && (
+              <button
+                type="button"
+                onClick={onStartMission}
+                className="font-display flex items-center gap-1.5 rounded-lg border border-[#4ade80]/70 bg-[#0d1a14]/94 px-4 py-2 text-xs font-bold text-[#4ade80] shadow-lg whitespace-nowrap cursor-pointer"
+              >
+                <Wrench className="h-4 w-4" />
+                <span>[E] Vice Customs: Sửa & Đổi màu ($400)</span>
+              </button>
+            )}
+            {hud.nearbyStore && !hud.activeRobbery && (
+              <button
+                type="button"
+                onClick={onStartRobbery}
+                disabled={!hud.nearbyStore.ready}
+                className={`font-display flex items-center gap-1.5 rounded-lg border px-4 py-2 text-xs font-bold shadow-lg whitespace-nowrap cursor-pointer ${
+                  hud.nearbyStore.ready
+                    ? 'border-[#ffc83d]/70 bg-[#1a1308]/94 text-[#ffc83d]'
+                    : 'border-white/15 bg-[#100d1a]/88 text-white/50'
+                }`}
+              >
+                <Store className="h-4 w-4" />
+                <span>
+                  {hud.nearbyStore.ready
+                    ? `[E] Cướp ${hud.nearbyStore.name} ($${hud.nearbyStore.reward.toLocaleString('en-US')})`
+                    : `${hud.nearbyStore.name} (${hud.nearbyStore.cooldown}s)`}
+                </span>
+              </button>
+            )}
+            {hud.nearbyMission && !hud.nearGarage && !hud.nearbyStore && (
+              <button
+                type="button"
+                onClick={onStartMission}
+                className="font-display rounded-lg border border-[#38e8ff]/60 bg-[#100d1a]/92 px-4 py-2 text-xs font-bold text-[#38e8ff] shadow-lg whitespace-nowrap cursor-pointer"
+              >
+                [E] Nhận: {hud.nearbyMission.title} (${hud.nearbyMission.reward.toLocaleString('en-US')})
+              </button>
+            )}
+            {hud.canEnterVehicle && !hud.inVehicle && (
+              <button
+              type="button"
+              onClick={onVehicleToggle}
+              className="font-display flex items-center gap-1.5 rounded-lg border border-white/25 bg-[#100d1a]/92 px-4 py-2 text-xs font-bold text-white shadow-lg whitespace-nowrap cursor-pointer"
+            >
+              <Car className="h-4 w-4 text-[#ff8f59]" />
+              <span>[F] Lên {hud.nearbyVehicleName}</span>
+            </button>
+          )}
+          </div>
+        </div>
+      )}
+
+      {/* Bottom-Right: Live Combo + Speedometer (Driving) OR Keybind Hint */}
+      <div className="pointer-events-auto absolute bottom-4 right-4 flex flex-col items-end gap-1.5">
+        {hud.comboPoints > 0 && (
+          <div className="rounded-lg border border-[#ffd26d]/40 bg-[#1a1308]/88 px-3 py-1.5 text-right shadow">
+            <div className="font-display text-xs font-bold text-[#ffd26d]">
+              COMBO x{hud.comboMultiplier}
+            </div>
+            <div className="font-mono-num text-sm font-bold text-white">
+              +{hud.comboPoints.toLocaleString('en-US')}
+            </div>
+          </div>
+        )}
+
+        {hud.inVehicle ? (
+          <div className="w-48 rounded-lg border border-white/15 bg-[#100d1a]/88 p-3 shadow-lg">
+            <div className="flex items-baseline justify-between">
+              <span className="truncate text-xs font-medium text-white/75">{hud.vehicleName}</span>
+              {hud.waterFlooded ? (
+                <span className="text-[11px] font-bold text-[#ff4f7a]">NGẬP NƯỚC</span>
+              ) : hud.airborneTime > 0.2 ? (
+                <span className="text-[11px] font-bold text-[#ffd26d]">
+                  Bay {hud.airborneTime.toFixed(1)}s
+                </span>
+              ) : hud.isDrifting ? (
+                <span className="text-[11px] font-bold text-[#38e8ff]">DRIFT</span>
+              ) : hud.inWatercraft ? (
+                <span className="text-[11px] font-bold text-[#26e8ff]">BIỂN</span>
+              ) : null}
+            </div>
+            <div className="mt-1 flex items-baseline gap-1.5">
+              <span className="font-mono-num font-display text-4xl font-bold leading-none text-white">
+                {hud.speedKmh}
+              </span>
+              <span className="text-xs font-medium text-white/60">KM/H</span>
+            </div>
+
+            {/* Nitro Bar */}
+            <div className="mt-2.5 flex items-center gap-1.5">
+              <Flame className="h-3.5 w-3.5 shrink-0 text-[#38e8ff]" />
+              <div className="h-1.5 flex-1 overflow-hidden rounded bg-white/15">
+                <div
+                  className="h-full bg-gradient-to-r from-[#38e8ff] to-[#ff4f9e]"
+                  style={{ width: `${hud.nitro}%` }}
+                />
+              </div>
+            </div>
+
+            {/* Vehicle Hull Health */}
+            <div className="mt-1.5 flex items-center justify-between text-[10px] text-white/55">
+              <span>{hud.inWatercraft ? 'Độ bền thân tàu' : 'Độ bền xe'}</span>
+              <span className="font-mono-num">{hud.vehicleHealth}%</span>
+            </div>
+            <div className="mt-0.5 h-1 w-full overflow-hidden rounded bg-white/15">
+              <div
+                className="h-full"
+                style={{
+                  width: `${hud.vehicleHealth}%`,
+                  background: hud.vehicleHealth < 35 ? '#ff3b5c' : '#4ade80',
+                }}
+              />
+            </div>
+
+            {/* Radio Switcher & Headlights */}
+            <button
+              type="button"
+              onClick={onCycleRadio}
+              className="mt-2.5 flex w-full items-center justify-between border-t border-white/10 pt-2 text-[11px] text-white/75 hover:text-white cursor-pointer"
+            >
+              <span className="flex items-center gap-1 truncate">
+                <Radio className="h-3 w-3 shrink-0 text-[#ff8f59]" />
+                <span className="truncate">{radioInfo.name}</span>
+              </span>
+              <span className="font-mono-num shrink-0 pl-1 text-white/50">
+                [{formatKeyCode(kb.radio)}]
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onToggleHeadlights}
+              className="mt-1 flex w-full items-center justify-between text-[11px] text-white/75 hover:text-white cursor-pointer"
+            >
+              <span className="flex items-center gap-1">
+                <Lightbulb
+                  className={`h-3 w-3 shrink-0 ${hud.headlightsOn ? 'text-[#ffd26d]' : 'text-white/35'}`}
+                />
+                <span>Đèn pha: {hud.headlightsOn ? 'Bật' : 'Tắt'}</span>
+              </span>
+              <span className="font-mono-num shrink-0 pl-1 text-white/50">
+                [{formatKeyCode(kb.headlights)}]
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onVehicleToggle}
+              className="mt-1.5 w-full rounded bg-white/10 py-1 text-[11px] font-medium text-white/85 hover:bg-white/20 cursor-pointer"
+            >
+              {hud.inWatercraft ? 'Xuống thuyền / Bơi' : 'Xuống xe'} [{formatKeyCode(kb.enterVehicle)}]
+            </button>
+
+            {settings.showHints && (
+              <div className="mt-1.5 text-center text-[10px] text-white/45">
+                {hud.inWatercraft
+                  ? `${formatKeyCode(kb.sprint)} Sóng Nitro · ${formatKeyCode(kb.enterVehicle)} Bơi`
+                  : `${formatKeyCode(kb.horn)} Còi · ${formatKeyCode(kb.jump)} Drift · ${formatKeyCode(kb.sprint)} Nitro`}
+              </div>
+            )}
+          </div>
+        ) : hud.isSwimming ? (
+          <div className="rounded-lg border border-[#26e8ff]/40 bg-[#0b1f2e]/88 px-3.5 py-2.5 text-right shadow-lg">
+            <div className="text-xs font-bold text-[#26e8ff]">Đang bơi ngoài biển</div>
+            <div className="mt-0.5 text-[11px] text-white/75">
+              {formatKeyCode(kb.sprint)} Bơi nhanh · {formatKeyCode(kb.enterVehicle)} Lên thuyền
+            </div>
+          </div>
+        ) : (
+          settings.showHints && (
+            <div className="hidden rounded-lg border border-white/10 bg-[#100d1a]/78 px-3 py-2 text-[11px] text-white/75 sm:block">
+              <span>Chuột Xoay</span>
+              <span aria-hidden="true"> · </span>
+              <span>Phải Ngắm/Khóa</span>
+              <span aria-hidden="true"> · </span>
+              <span>Trái Đấm/Bắn</span>
+              <span aria-hidden="true"> · </span>
+              <span>Lăn Đổi súng</span>
+              <span aria-hidden="true"> · </span>
+              <span>{formatKeyCode(kb.enterVehicle)} Lên xe/thuyền</span>
+            </div>
+          )
+        )}
+      </div>
+
+      {/* Mobile touch buttons */}
+      <div className="pointer-events-auto absolute bottom-36 right-4 flex gap-2 md:hidden">
+        <button
+          type="button"
+          onPointerDown={() => onTouchChange({ fire: true })}
+          onPointerUp={() => onTouchChange({ fire: false })}
+          onPointerLeave={() => onTouchChange({ fire: false })}
+          className="flex h-12 w-12 items-center justify-center rounded-full border border-white/25 bg-[#ff3f72]/85 text-xs font-bold text-white"
+        >
+          {hud.weapon === 'unarmed' ? 'Đấm' : 'Bắn'}
+        </button>
+        <button
+          type="button"
+          onPointerDown={() => onTouchChange({ nitro: true, sprint: true })}
+          onPointerUp={() => onTouchChange({ nitro: false, sprint: false })}
+          onPointerLeave={() => onTouchChange({ nitro: false, sprint: false })}
+          className="flex h-12 w-12 items-center justify-center rounded-full border border-white/25 bg-[#100d1a]/85 text-xs font-bold text-[#38e8ff]"
+        >
+          {hud.inVehicle ? 'NOS' : 'Chạy'}
+        </button>
+      </div>
+
+      {/* GTA 6 Radial Weapon Wheel Overlay (Hold B or click Bánh xe) */}
+      {hud.phase === 'playing' && hud.weaponWheelOpen && (
+        <div
+          className="pointer-events-auto fixed inset-0 z-20 flex items-center justify-center bg-[#090612]/55"
+          onClick={() => onSetWeaponWheel(false)}
+        >
+          <div
+            className="relative h-72 w-72 rounded-full border border-white/20 bg-[#120d1e]/92 p-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-center">
+              <div className="font-display text-sm font-bold text-white">{weaponInfo.name}</div>
+              <div className="text-[10px] text-white/55">Thả B hoặc nhấn chọn</div>
+            </div>
+            {(
+              [
+                { id: 'unarmed', label: 'Tay Không', sub: 'Đấm cận chiến', pos: 'left-1/2 top-3 -translate-x-1/2' },
+                { id: 'pistol', label: 'Lục 9mm', sub: 'Chính xác cao', pos: 'right-3 top-1/2 -translate-y-1/2' },
+                { id: 'smg', label: 'Tiểu Liên SMG', sub: 'Bắn siêu nhanh', pos: 'bottom-3 left-1/2 -translate-x-1/2' },
+                { id: 'rifle', label: 'Súng Trường AR', sub: 'Sát thương mạnh', pos: 'left-3 top-1/2 -translate-y-1/2' },
+              ] as const
+            ).map((slot) => {
+              const active = hud.weapon === slot.id;
+              const Icon = slot.id === 'unarmed' ? Hand : Crosshair;
+              return (
+                <button
+                  key={slot.id}
+                  type="button"
+                  onClick={() => {
+                    onWeaponChange(slot.id);
+                    onSetWeaponWheel(false);
+                  }}
+                  className={`absolute flex w-24 flex-col items-center gap-0.5 rounded-lg border px-2 py-2 text-center transition-colors cursor-pointer ${slot.pos} ${
+                    active
+                      ? 'border-[#ff4f7a] bg-[#ff4f7a]/25 text-white'
+                      : 'border-white/15 bg-white/5 text-white/80 hover:border-white/40 hover:bg-white/10'
+                  }`}
+                >
+                  <Icon className="h-4 w-4 text-[#ffd26d]" />
+                  <span className="text-[11px] font-bold whitespace-nowrap">{slot.label}</span>
+                  <span className="text-[9px] text-white/55 whitespace-nowrap">{slot.sub}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Pause Overlay */}
+      {hud.phase === 'paused' && (
+        <div className="pointer-events-auto fixed inset-0 z-30 flex items-center justify-center bg-[#0c0816]/82 p-4">
+          <div className="w-full max-w-sm rounded-xl border border-white/20 bg-[#151024] p-6 text-center shadow-2xl">
+            <h2 className="font-display text-3xl font-bold text-white">Tạm Dừng</h2>
+            <div className="mt-4 grid grid-cols-2 gap-3 border-y border-white/10 py-4 text-xs text-white/80">
+              <div>
+                <div className="text-white/50">Kỷ lục tiền</div>
+                <div className="font-mono-num mt-0.5 text-base font-bold text-[#4ade80]">
+                  ${hud.savedStats.bestCash.toLocaleString('en-US')}
+                </div>
+              </div>
+              <div>
+                <div className="text-white/50">Follower ViceTok</div>
+                <div className="font-mono-num mt-0.5 text-base font-bold text-[#ff6b81]">
+                  {hud.savedStats.followers.toLocaleString('en-US')}
+                </div>
+              </div>
+              <div>
+                <div className="text-white/50">Nhiệm vụ xong</div>
+                <div className="font-mono-num mt-0.5 text-base font-bold text-[#ffd26d]">
+                  {hud.savedStats.missionsCompleted}
+                </div>
+              </div>
+              <div>
+                <div className="text-white/50">Cướp tiệm 24/7</div>
+                <div className="font-mono-num mt-0.5 text-base font-bold text-[#ffc83d]">
+                  {hud.savedStats.robberiesCompleted}
+                </div>
+              </div>
+              <div>
+                <div className="text-white/50">Cú nhảy mạo hiểm</div>
+                <div className="font-mono-num mt-0.5 text-base font-bold text-[#38e8ff]">
+                  {hud.savedStats.totalStunts}
+                </div>
+              </div>
+              <div>
+                <div className="text-white/50">Mục tiêu hạ gục</div>
+                <div className="font-mono-num mt-0.5 text-base font-bold text-[#ff5c7a]">
+                  {hud.savedStats.totalTakedowns}
+                </div>
+              </div>
+            </div>
+            <div className="mt-5 flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={onPauseToggle}
+                className="font-display flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-[#ff3f72] to-[#ff914d] py-3 text-sm font-bold text-white cursor-pointer"
+              >
+                <Play className="h-4 w-4 fill-current" />
+                <span>Tiếp Tục Chơi</span>
+              </button>
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="flex w-full items-center justify-center gap-2 rounded-lg border border-white/20 bg-white/10 py-2.5 text-sm font-medium text-white hover:bg-white/15 cursor-pointer"
+              >
+                <Settings className="h-4 w-4" />
+                <span>Cài Đặt (Đồ họa / Phím / Âm thanh)</span>
+              </button>
+              <button
+                type="button"
+                onClick={onRestart}
+                className="flex w-full items-center justify-center gap-2 rounded-lg border border-white/15 bg-white/5 py-2.5 text-sm font-medium text-white/85 hover:bg-white/10 cursor-pointer"
+              >
+                <RotateCcw className="h-4 w-4" />
+                <span>Về Ocean Drive</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Wasted / Busted Overlay */}
+      {(hud.phase === 'wasted' || hud.phase === 'busted') && (
+        <div className="pointer-events-auto fixed inset-0 z-30 flex flex-col items-center justify-center bg-[#0d0714]/80 p-6 text-center">
+          <h2
+            className={`font-display text-6xl font-bold italic tracking-wider sm:text-7xl ${
+              hud.phase === 'wasted' ? 'text-[#ff3f64]' : 'text-[#38bdf8]'
+            }`}
+          >
+            {hud.phase === 'wasted' ? 'BỊ HẠ GỤC' : 'BỊ BẮT GIỮ'}
+          </h2>
+          <p className="mt-3 text-sm text-white/80">
+            Tiền mặt hiện có:{' '}
+            <span className="font-mono-num font-bold text-[#4ade80]">
+              ${hud.cash.toLocaleString('en-US')}
+            </span>
+          </p>
+          <button
+            type="button"
+            onClick={onRestart}
+            className="font-display mt-7 flex items-center gap-2 rounded-lg bg-gradient-to-r from-[#ff3f72] to-[#ff914d] px-8 py-3.5 text-base font-bold text-white shadow-xl cursor-pointer"
+          >
+            <RotateCcw className="h-5 w-5" />
+            <span>Hồi Sinh tại Ocean Drive</span>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

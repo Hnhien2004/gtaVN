@@ -1,0 +1,192 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { GameHUD } from './components/GameHUD';
+import { SettingsModal } from './components/SettingsModal';
+import { TitleOverlay } from './components/TitleOverlay';
+import { ViceGameEngine } from './game/engine';
+import { GameSettings, loadSettings } from './game/settings';
+import { HudSnapshot, MinimapFrame, TimeOfDay, TouchInputState } from './game/types';
+
+const INITIAL_HUD: HudSnapshot = {
+  phase: 'title',
+  timeOfDay: 'sunset',
+  character: 'lucia',
+  cameraMode: 'chase',
+  health: 100,
+  armor: 65,
+  stamina: 100,
+  focus: 100,
+  focusActive: false,
+  cash: 1500,
+  followers: 1200,
+  wantedStars: 0,
+  wantedCooling: false,
+  wantedCooldownProgress: 0,
+  wantedTierLabel: '',
+  inVehicle: false,
+  inWatercraft: false,
+  isSwimming: false,
+  waterFlooded: false,
+  vehicleName: '',
+  vehicleHealth: 100,
+  speedKmh: 0,
+  nitro: 100,
+  isDrifting: false,
+  airborneTime: 0,
+  comboPoints: 0,
+  comboMultiplier: 1,
+  comboTimer: 0,
+  canEnterVehicle: false,
+  nearbyVehicleName: '',
+  nearGarage: false,
+  nearbyStore: null,
+  activeRobbery: null,
+  nearbyMission: null,
+  activeMission: null,
+  weapon: 'pistol',
+  weaponWheelOpen: false,
+  ammo: 999,
+  magAmmo: 16,
+  magSize: 16,
+  isReloading: false,
+  isAiming: false,
+  isPunching: false,
+  isCrouching: false,
+  headlightsOn: true,
+  pointerLocked: false,
+  hitmarkerActive: false,
+  lockedTarget: null,
+  cashTruckDist: null,
+  viceTok: null,
+  radioStation: 'synthwave',
+  muted: false,
+  toast: null,
+  savedStats: {
+    bestCash: 1500,
+    missionsCompleted: 0,
+    totalStunts: 0,
+    totalTakedowns: 0,
+    followers: 1200,
+    robberiesCompleted: 0,
+  },
+  districtName: 'Đại Lộ Ocean Drive',
+  bustedProgress: 0,
+};
+
+export default function App() {
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const engineRef = useRef<ViceGameEngine | null>(null);
+  const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
+  const [settings, setSettings] = useState<GameSettings>(() => loadSettings());
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [webglError, setWebglError] = useState(false);
+
+  useEffect(() => {
+    const container = mountRef.current;
+    if (!container) return;
+
+    try {
+      const engine = new ViceGameEngine(container, (snapshot) => {
+        setHud(snapshot);
+      });
+      engineRef.current = engine;
+      setSettings(engine.getSettings());
+      return () => {
+        engine.dispose();
+        engineRef.current = null;
+      };
+    } catch {
+      setWebglError(true);
+    }
+  }, []);
+
+  const getMinimapFrame = useCallback((): MinimapFrame | null => {
+    return engineRef.current ? engineRef.current.getMinimapFrame() : null;
+  }, []);
+
+  const handleTimeChange = useCallback((mode: TimeOfDay) => {
+    engineRef.current?.applyTimeOfDay(mode);
+  }, []);
+
+  const handleTouchChange = useCallback((partial: Partial<TouchInputState>) => {
+    engineRef.current?.setTouchInput(partial);
+  }, []);
+
+  const handleApplySettings = useCallback((next: GameSettings) => {
+    setSettings(next);
+    engineRef.current?.applySettings(next);
+  }, []);
+
+  const handleOpenSettings = useCallback(() => {
+    if (hud.phase === 'playing') {
+      engineRef.current?.togglePause();
+    }
+    setSettingsOpen(true);
+  }, [hud.phase]);
+
+  const handleMuteToggle = useCallback(() => {
+    engineRef.current?.toggleMute();
+    if (engineRef.current) {
+      setSettings(engineRef.current.getSettings());
+    }
+  }, []);
+
+  if (webglError) {
+    return (
+      <div className="flex h-screen w-screen flex-col items-center justify-center bg-[#120d1e] p-6 text-center text-white">
+        <h1 className="font-display text-4xl font-bold text-[#ff5c8a]">Vice Coast VI</h1>
+        <p className="mt-3 max-w-md text-sm text-white/75">
+          Trình duyệt hiện tại không hỗ trợ WebGL 3D. Vui lòng bật tăng tốc phần cứng hoặc mở bằng Chrome/Edge/Firefox bản mới.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative h-screen w-screen overflow-hidden bg-[#0d0a14]">
+      <div ref={mountRef} className="h-full w-full" />
+
+      {hud.phase === 'title' ? (
+        <TitleOverlay
+          timeOfDay={hud.timeOfDay}
+          savedStats={hud.savedStats}
+          onStart={() => engineRef.current?.startGame()}
+          onChangeTime={handleTimeChange}
+          onOpenSettings={handleOpenSettings}
+        />
+      ) : (
+        <GameHUD
+          hud={hud}
+          settings={settings}
+          getMinimapFrame={getMinimapFrame}
+          onPauseToggle={() => engineRef.current?.togglePause()}
+          onOpenSettings={handleOpenSettings}
+          onMuteToggle={handleMuteToggle}
+          onCycleRadio={() => engineRef.current?.cycleRadio()}
+          onToggleHeadlights={() => engineRef.current?.toggleHeadlights()}
+          onReload={() => engineRef.current?.startReload()}
+          onTimeChange={handleTimeChange}
+          onWeaponChange={(w) => engineRef.current?.setWeapon(w)}
+          onRestart={() => engineRef.current?.restartGame()}
+          onVehicleToggle={() => engineRef.current?.triggerVehicleToggle()}
+          onStartMission={() => engineRef.current?.triggerStartMission()}
+          onTriggerChase={() => engineRef.current?.spawnQuickPoliceChase()}
+          onSwitchCharacter={() => engineRef.current?.switchCharacter()}
+          onCycleCamera={() => engineRef.current?.cycleCameraMode()}
+          onSummonVehicle={() => engineRef.current?.summonVehicle()}
+          onToggleFocus={() => engineRef.current?.toggleFocus()}
+          onStartRobbery={() => engineRef.current?.triggerStoreRobbery()}
+          onSetWeaponWheel={(open) => engineRef.current?.setWeaponWheelOpen(open)}
+          onTouchChange={handleTouchChange}
+        />
+      )}
+
+      {settingsOpen && (
+        <SettingsModal
+          settings={settings}
+          onChange={handleApplySettings}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
+    </div>
+  );
+}

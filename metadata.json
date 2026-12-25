@@ -1,0 +1,6 @@
+{
+  "name": "Vice Coast VI",
+  "description": "Trò chơi hành động thế giới mở 3D lấy cảm hứng từ GTA 6 với thành phố biển rực nắng, lái siêu xe, drift, truy đuổi cảnh sát 5 sao và các nhiệm vụ đường phố.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
