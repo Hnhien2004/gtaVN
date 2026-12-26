@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { GameHUD } from './components/GameHUD';
+import { GarageModal } from './components/GarageModal';
 import { SettingsModal } from './components/SettingsModal';
 import { TitleOverlay } from './components/TitleOverlay';
 import { ViceGameEngine } from './game/engine';
 import { GameSettings, loadSettings } from './game/settings';
-import { HudSnapshot, MinimapFrame, TimeOfDay, TouchInputState } from './game/types';
+import { HudSnapshot, MinimapFrame, SAIGON_LANDMARKS, TimeOfDay, TouchInputState } from './game/types';
 
 const INITIAL_HUD: HudSnapshot = {
   phase: 'title',
-  timeOfDay: 'sunset',
+  timeOfDay: 'day',
   character: 'lucia',
   cameraMode: 'chase',
   health: 100,
@@ -67,9 +68,16 @@ const INITIAL_HUD: HudSnapshot = {
     totalTakedowns: 0,
     followers: 1200,
     robberiesCompleted: 0,
+    upgrades: { engineLevel: 0, nitroLevel: 0, armorLevel: 0 },
+    discoveredLandmarks: [],
   },
-  districtName: 'Đại Lộ Ocean Drive',
+  districtName: 'Phố Đi Bộ Nguyễn Huệ',
   bustedProgress: 0,
+  garageOpen: false,
+  upgrades: { engineLevel: 0, nitroLevel: 0, armorLevel: 0 },
+  discoveredCount: 0,
+  totalLandmarks: SAIGON_LANDMARKS.length,
+  nearbyNpcPrompt: null,
 };
 
 export default function App() {
@@ -133,7 +141,7 @@ export default function App() {
   if (webglError) {
     return (
       <div className="flex h-screen w-screen flex-col items-center justify-center bg-[#120d1e] p-6 text-center text-white">
-        <h1 className="font-display text-4xl font-bold text-[#ff5c8a]">Vice Coast VI</h1>
+        <h1 className="font-display text-4xl font-bold text-[#ff5c8a]">Sài Gòn VI</h1>
         <p className="mt-3 max-w-md text-sm text-white/75">
           Trình duyệt hiện tại không hỗ trợ WebGL 3D. Vui lòng bật tăng tốc phần cứng hoặc mở bằng Chrome/Edge/Firefox bản mới.
         </p>
@@ -169,6 +177,7 @@ export default function App() {
           onRestart={() => engineRef.current?.restartGame()}
           onVehicleToggle={() => engineRef.current?.triggerVehicleToggle()}
           onStartMission={() => engineRef.current?.triggerStartMission()}
+          onOpenGarage={() => engineRef.current?.useGarage()}
           onTriggerChase={() => engineRef.current?.spawnQuickPoliceChase()}
           onSwitchCharacter={() => engineRef.current?.switchCharacter()}
           onCycleCamera={() => engineRef.current?.cycleCameraMode()}
@@ -177,6 +186,21 @@ export default function App() {
           onStartRobbery={() => engineRef.current?.triggerStoreRobbery()}
           onSetWeaponWheel={(open) => engineRef.current?.setWeaponWheelOpen(open)}
           onTouchChange={handleTouchChange}
+        />
+      )}
+
+      {hud.garageOpen && (
+        <GarageModal
+          cash={hud.cash}
+          vehicleName={hud.vehicleName}
+          vehicleHealth={hud.vehicleHealth}
+          wantedStars={hud.wantedStars}
+          upgrades={hud.upgrades}
+          onRepair={() => engineRef.current?.garageRepair()}
+          onPaint={(hex) => engineRef.current?.garagePaint(hex)}
+          onUpgrade={(kind) => engineRef.current?.garageUpgrade(kind)}
+          onSwapPlate={() => engineRef.current?.garageSwapPlate()}
+          onClose={() => engineRef.current?.closeGarage()}
         />
       )}
 

@@ -10,9 +10,9 @@ interface TitleOverlayProps {
 }
 
 const TIME_OPTIONS: Array<{ id: TimeOfDay; label: string; Icon: typeof Sunset }> = [
-  { id: 'sunset', label: 'Hoàng Hôn', Icon: Sunset },
   { id: 'day', label: 'Ban Ngày', Icon: Sun },
-  { id: 'night', label: 'Đêm Neon', Icon: Moon },
+  { id: 'sunset', label: 'Hoàng Hôn', Icon: Sunset },
+  { id: 'night', label: 'Đêm Sài Gòn', Icon: Moon },
 ];
 
 export function TitleOverlay({
@@ -35,8 +35,8 @@ export function TitleOverlay({
 
       {/* Top row: subtle time-of-day switch */}
       <div className="pointer-events-auto flex items-center justify-between gap-4">
-        <span className="text-xs font-medium tracking-wide text-white/75">
-          Ocean Drive · Bờ Biển Vice
+        <span className="text-xs font-medium tracking-wide text-white/85">
+          Quận 1 · Sông Sài Gòn · Landmark 81
         </span>
         <div className="flex items-center gap-2">
           <div className="flex items-center gap-1 rounded-lg border border-white/15 bg-[#120e1c]/80 p-1">
@@ -73,16 +73,16 @@ export function TitleOverlay({
       {/* Main Focal Anchor: Left-aligned Vice Coast VI logo & primary action */}
       <div className="pointer-events-auto max-w-xl pb-4 sm:pb-8">
         <h1 className="font-display text-6xl font-bold italic leading-[0.92] tracking-tight text-white sm:text-8xl">
-          Vice Coast{' '}
+          Sài Gòn{' '}
           <span
-            className="bg-gradient-to-r from-[#ff4d84] via-[#ff8f59] to-[#ffd26d] bg-clip-text text-transparent"
+            className="bg-gradient-to-r from-[#da251d] via-[#ff6b35] to-[#ffcd00] bg-clip-text text-transparent"
           >
             VI
           </span>
         </h1>
 
         <p className="mt-4 max-w-md text-sm leading-relaxed text-white/85 sm:text-base">
-          Khám phá thành phố biển rực nắng, cầm lái siêu xe drift qua Đại lộ Ocean Drive, đối đầu truy nã cảnh sát 5 sao và hoàn thành nhiệm vụ ngầm.
+          Khám phá TP.HCM rực nắng qua Phố đi bộ Nguyễn Huệ, Chợ Bến Thành, Nhà thờ Đức Bà, Tháp Bitexco, vượt Cầu Ba Son tới Landmark 81 bên sông Sài Gòn ngập tràn cờ đỏ sao vàng.
         </p>
 
         <div className="mt-7 flex flex-wrap items-center gap-5">

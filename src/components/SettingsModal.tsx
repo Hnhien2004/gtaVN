@@ -366,7 +366,7 @@ export function SettingsModal({ settings, onChange, onClose }: SettingsModalProp
               </SettingRow>
               <SettingRow
                 label="Mật độ sương mù / khí quyển"
-                hint="Điều chỉnh tầm nhìn xa trên Đại lộ Ocean Drive"
+                hint="Điều chỉnh tầm nhìn xa trên Quận 1 & Sông Sài Gòn"
               >
                 <Segmented
                   value={settings.fogDensity}

@@ -6,6 +6,7 @@ import {
   Hand,
   Heart,
   Lightbulb,
+  MapPin,
   Moon,
   Pause,
   Play,
@@ -52,6 +53,7 @@ interface GameHUDProps {
   onRestart: () => void;
   onVehicleToggle: () => void;
   onStartMission: () => void;
+  onOpenGarage: () => void;
   onTriggerChase: () => void;
   onSwitchCharacter: () => void;
   onCycleCamera: () => void;
@@ -71,7 +73,7 @@ const NEXT_TIME: Record<TimeOfDay, TimeOfDay> = {
 const TIME_LABEL: Record<TimeOfDay, string> = {
   sunset: 'Hoàng Hôn',
   day: 'Ban Ngày',
-  night: 'Đêm Neon',
+  night: 'Đêm Sài Gòn',
 };
 
 const CAM_LABEL = {
@@ -95,6 +97,7 @@ export function GameHUD({
   onRestart,
   onVehicleToggle,
   onStartMission,
+  onOpenGarage,
   onTriggerChase,
   onSwitchCharacter,
   onCycleCamera,
@@ -129,41 +132,71 @@ export function GameHUD({
         </div>
       )}
 
-      {/* Dynamic Center Reticle (tightens during ADS) & Hitmarker */}
-      {hud.phase === 'playing' && settings.showReticle && (
-        <div className="pointer-events-none fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
-          <div className="relative h-8 w-8">
-            <div
-              className={`absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full transition-all duration-100 ${
-                hud.isAiming
-                  ? 'h-1.5 w-1.5 bg-[#ff4f7a] ring-1 ring-white/80'
-                  : 'h-1 w-1 bg-white/85'
-              }`}
-            />
-            {hud.isAiming && (
-              <>
-                <span className="absolute left-1/2 top-0.5 h-2 w-0.5 -translate-x-1/2 bg-white/85" />
-                <span className="absolute bottom-0.5 left-1/2 h-2 w-0.5 -translate-x-1/2 bg-white/85" />
-                <span className="absolute left-0.5 top-1/2 h-0.5 w-2 -translate-y-1/2 bg-white/85" />
-                <span className="absolute right-0.5 top-1/2 h-0.5 w-2 -translate-y-1/2 bg-white/85" />
-              </>
-            )}
-            {hud.hitmarkerActive && (
-              <>
-                <span className="absolute left-1 top-1 h-2 w-0.5 rotate-[-45deg] bg-[#ff4f7a]" />
-                <span className="absolute right-1 top-1 h-2 w-0.5 rotate-[45deg] bg-[#ff4f7a]" />
-                <span className="absolute bottom-1 left-1 h-2 w-0.5 rotate-[45deg] bg-[#ff4f7a]" />
-                <span className="absolute bottom-1 right-1 h-2 w-0.5 rotate-[-45deg] bg-[#ff4f7a]" />
-              </>
+      {/* GTA 5 Dynamic Center Reticle (tightens during ADS, blooms on fire, flashes gold/red on headshot) */}
+      {hud.phase === 'playing' && settings.showReticle && (() => {
+        const spreadPx = Math.round((hud.isAiming ? 6 : 9) + (hud.reticleBloom ?? 0) * 14);
+        const hmColor = hud.headshotActive ? '#ffd23f' : '#ff4f7a';
+        return (
+          <div className="pointer-events-none fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
+            <div className="relative h-12 w-12">
+              <div
+                className={`absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full transition-all duration-75 ${
+                  hud.isAiming
+                    ? hud.lockedTarget
+                      ? 'h-1.5 w-1.5 bg-[#ff3b5c] ring-1 ring-white'
+                      : 'h-1.5 w-1.5 bg-white ring-1 ring-black/60'
+                    : 'h-1 w-1 bg-white/90 ring-1 ring-black/40'
+                }`}
+              />
+              {hud.isAiming && (
+                <>
+                  <span
+                    className="absolute left-1/2 h-2 w-0.5 -translate-x-1/2 bg-white/90 shadow-[0_0_2px_rgba(0,0,0,0.85)] transition-[transform] duration-75"
+                    style={{ top: '50%', transform: `translate(-50%, calc(-100% - ${spreadPx}px))` }}
+                  />
+                  <span
+                    className="absolute left-1/2 h-2 w-0.5 -translate-x-1/2 bg-white/90 shadow-[0_0_2px_rgba(0,0,0,0.85)] transition-[transform] duration-75"
+                    style={{ top: '50%', transform: `translate(-50%, ${spreadPx}px)` }}
+                  />
+                  <span
+                    className="absolute top-1/2 h-0.5 w-2 -translate-y-1/2 bg-white/90 shadow-[0_0_2px_rgba(0,0,0,0.85)] transition-[transform] duration-75"
+                    style={{ left: '50%', transform: `translate(calc(-100% - ${spreadPx}px), -50%)` }}
+                  />
+                  <span
+                    className="absolute top-1/2 h-0.5 w-2 -translate-y-1/2 bg-white/90 shadow-[0_0_2px_rgba(0,0,0,0.85)] transition-[transform] duration-75"
+                    style={{ left: '50%', transform: `translate(${spreadPx}px, -50%)` }}
+                  />
+                </>
+              )}
+              {hud.hitmarkerActive && (
+                <>
+                  <span
+                    className="absolute left-2.5 top-2.5 h-2.5 w-0.5 rotate-[-45deg]"
+                    style={{ backgroundColor: hmColor, boxShadow: `0 0 4px ${hmColor}` }}
+                  />
+                  <span
+                    className="absolute right-2.5 top-2.5 h-2.5 w-0.5 rotate-[45deg]"
+                    style={{ backgroundColor: hmColor, boxShadow: `0 0 4px ${hmColor}` }}
+                  />
+                  <span
+                    className="absolute bottom-2.5 left-2.5 h-2.5 w-0.5 rotate-[45deg]"
+                    style={{ backgroundColor: hmColor, boxShadow: `0 0 4px ${hmColor}` }}
+                  />
+                  <span
+                    className="absolute bottom-2.5 right-2.5 h-2.5 w-0.5 rotate-[-45deg]"
+                    style={{ backgroundColor: hmColor, boxShadow: `0 0 4px ${hmColor}` }}
+                  />
+                </>
+              )}
+            </div>
+            {hud.isReloading && (
+              <div className="mt-0.5 whitespace-nowrap text-center text-[10px] font-bold uppercase tracking-wider text-[#ffd26d]">
+                Nạp đạn...
+              </div>
             )}
           </div>
-          {hud.isReloading && (
-            <div className="mt-1 whitespace-nowrap text-center text-[10px] font-bold uppercase tracking-wider text-[#ffd26d]">
-              Nạp đạn...
-            </div>
-          )}
-        </div>
-      )}
+        );
+      })()}
 
       {/* GTA 5 Lock-On Target Reticle (Right-Click Target Lock) */}
       {hud.phase === 'playing' && hud.lockedTarget && (
@@ -244,8 +277,8 @@ export function GameHUD({
           <span className="hidden px-2 text-[11px] text-white/55 sm:inline">{charInfo.perk}</span>
         </div>
 
-        {/* Followers & Cash Truck radar note */}
-        <div className="flex items-center gap-2">
+        {/* Followers, Landmark Check-ins & Cash Truck radar note */}
+        <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-1.5 rounded-md border border-white/10 bg-[#100d1a]/80 px-2.5 py-1 text-[11px] text-white/85">
             <Heart className="h-3 w-3 fill-[#ff4f7a] text-[#ff4f7a]" />
             <span className="font-mono-num font-semibold">
@@ -253,7 +286,14 @@ export function GameHUD({
                 ? `${(hud.followers / 1000).toFixed(1)}K`
                 : hud.followers}
             </span>
-            <span className="text-white/50">ViceTok</span>
+            <span className="text-white/50">Sài Gòn Tok</span>
+          </div>
+          <div className="flex items-center gap-1 rounded-md border border-[#facc15]/35 bg-[#1a1608]/84 px-2 py-1 text-[11px] font-semibold text-[#facc15]">
+            <MapPin className="h-3 w-3" />
+            <span className="font-mono-num">
+              {hud.discoveredCount}/{hud.totalLandmarks}
+            </span>
+            <span className="text-white/60">Biểu tượng</span>
           </div>
           {hud.cashTruckDist !== null && hud.cashTruckDist < 180 && (
             <div className="flex items-center gap-1 rounded-md border border-[#fbbf24]/45 bg-[#1a1308]/88 px-2 py-1 text-[11px] font-semibold text-[#fbbf24]">
@@ -555,8 +595,19 @@ export function GameHUD({
       </div>
 
       {/* Contextual Action Prompts (Bottom Center) */}
-      {(hud.nearbyMission || hud.canEnterVehicle || hud.nearGarage || hud.nearbyStore || hud.activeRobbery) && (
+      {(hud.nearbyMission || hud.canEnterVehicle || hud.nearGarage || hud.nearbyStore || hud.activeRobbery || (hud.nearbyNpcPrompt && !hud.inVehicle)) && (
         <div className="pointer-events-auto absolute bottom-6 left-1/2 flex -translate-x-1/2 flex-col items-center gap-2">
+          {hud.nearbyNpcPrompt && !hud.inVehicle && !hud.activeRobbery && (
+            <div className="flex items-center gap-2 rounded-lg border border-white/20 bg-[#100d1a]/90 px-3 py-1.5 text-[11px] text-white/90 shadow-lg">
+              <span className={hud.nearbyNpcPrompt.isThief ? 'font-bold text-[#fb923c]' : 'font-semibold text-white/75'}>
+                {hud.nearbyNpcPrompt.name}
+              </span>
+              <span className="text-white/30">|</span>
+              <span className="text-[#38e8ff] font-semibold">[H] {hud.nearbyNpcPrompt.greetLabel}</span>
+              <span className="text-white/30">·</span>
+              <span className="text-[#ffd26d] font-semibold">[G] {hud.nearbyNpcPrompt.intimidateLabel}</span>
+            </div>
+          )}
           {hud.activeRobbery && (
             <div className="w-64 rounded-lg border border-[#ffc83d]/70 bg-[#1a1308]/95 px-4 py-2.5 text-center shadow-xl">
               <div className="flex items-center justify-between text-xs font-bold text-[#ffc83d]">
@@ -577,11 +628,11 @@ export function GameHUD({
             {hud.nearGarage && (
               <button
                 type="button"
-                onClick={onStartMission}
+                onClick={onOpenGarage}
                 className="font-display flex items-center gap-1.5 rounded-lg border border-[#4ade80]/70 bg-[#0d1a14]/94 px-4 py-2 text-xs font-bold text-[#4ade80] shadow-lg whitespace-nowrap cursor-pointer"
               >
                 <Wrench className="h-4 w-4" />
-                <span>[E] Vice Customs: Sửa & Đổi màu ($400)</span>
+                <span>[E] Mở Độ Xe Sài Gòn</span>
               </button>
             )}
             {hud.nearbyStore && !hud.activeRobbery && (
@@ -652,7 +703,7 @@ export function GameHUD({
               ) : hud.isDrifting ? (
                 <span className="text-[11px] font-bold text-[#38e8ff]">DRIFT</span>
               ) : hud.inWatercraft ? (
-                <span className="text-[11px] font-bold text-[#26e8ff]">BIỂN</span>
+                <span className="text-[11px] font-bold text-[#26e8ff]">SÔNG</span>
               ) : null}
             </div>
             <div className="mt-1 flex items-baseline gap-1.5">
@@ -737,7 +788,7 @@ export function GameHUD({
           </div>
         ) : hud.isSwimming ? (
           <div className="rounded-lg border border-[#26e8ff]/40 bg-[#0b1f2e]/88 px-3.5 py-2.5 text-right shadow-lg">
-            <div className="text-xs font-bold text-[#26e8ff]">Đang bơi ngoài biển</div>
+            <div className="text-xs font-bold text-[#26e8ff]">Đang bơi trên sông Sài Gòn</div>
             <div className="mt-0.5 text-[11px] text-white/75">
               {formatKeyCode(kb.sprint)} Bơi nhanh · {formatKeyCode(kb.enterVehicle)} Lên thuyền
             </div>
@@ -842,7 +893,7 @@ export function GameHUD({
                 </div>
               </div>
               <div>
-                <div className="text-white/50">Follower ViceTok</div>
+                <div className="text-white/50">Follower Sài Gòn Tok</div>
                 <div className="font-mono-num mt-0.5 text-base font-bold text-[#ff6b81]">
                   {hud.savedStats.followers.toLocaleString('en-US')}
                 </div>
@@ -854,7 +905,7 @@ export function GameHUD({
                 </div>
               </div>
               <div>
-                <div className="text-white/50">Cướp tiệm 24/7</div>
+                <div className="text-white/50">Phi vụ cửa hàng</div>
                 <div className="font-mono-num mt-0.5 text-base font-bold text-[#ffc83d]">
                   {hud.savedStats.robberiesCompleted}
                 </div>
@@ -895,7 +946,7 @@ export function GameHUD({
                 className="flex w-full items-center justify-center gap-2 rounded-lg border border-white/15 bg-white/5 py-2.5 text-sm font-medium text-white/85 hover:bg-white/10 cursor-pointer"
               >
                 <RotateCcw className="h-4 w-4" />
-                <span>Về Ocean Drive</span>
+                <span>Về Quận 1</span>
               </button>
             </div>
           </div>
@@ -924,7 +975,7 @@ export function GameHUD({
             className="font-display mt-7 flex items-center gap-2 rounded-lg bg-gradient-to-r from-[#ff3f72] to-[#ff914d] px-8 py-3.5 text-base font-bold text-white shadow-xl cursor-pointer"
           >
             <RotateCcw className="h-5 w-5" />
-            <span>Hồi Sinh tại Ocean Drive</span>
+            <span>Hồi Sinh tại Quận 1</span>
           </button>
         </div>
       )}

@@ -11,13 +11,15 @@ export function Minimap({ getFrame }: MinimapProps) {
   useEffect(() => {
     let rafId = 0;
     let blinkTick = 0;
+    let lastDraw = 0;
+    const canvas = canvasRef.current;
+    const ctx = canvas ? canvas.getContext('2d') : null;
 
-    const draw = () => {
+    const draw = (now: number) => {
       rafId = requestAnimationFrame(draw);
-      const canvas = canvasRef.current;
-      if (!canvas) return;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
+      if (now - lastDraw < 66) return;
+      lastDraw = now;
+      if (!canvas || !ctx) return;
       const frame = getFrame();
       if (!frame) return;
 
@@ -42,42 +44,42 @@ export function Minimap({ getFrame }: MinimapProps) {
       const toX = (wx: number) => (wx - frame.playerX) * scale;
       const toY = (wz: number) => (wz - frame.playerZ) * scale;
 
-      // Shallow turquoise coastal water shelf
-      ctx.fillStyle = '#146d86';
-      ctx.fillRect(toX(208), toY(-210), 68 * scale, 420 * scale);
+      const riverWest = frame.riverBounds?.westX ?? 166;
+      const riverEast = frame.riverBounds?.eastX ?? 264;
 
-      // Island land mass
+      // District 1 West Bank land mass
       ctx.fillStyle = '#2a2f3a';
-      ctx.fillRect(toX(-206), toY(-195), (206 + frame.beachX) * scale, 390 * scale);
+      ctx.fillRect(toX(-206), toY(-195), (206 + riverWest) * scale, 390 * scale);
 
-      // Golden Beach strip
-      ctx.fillStyle = '#b99d6d';
-      ctx.fillRect(toX(frame.beachX), toY(-195), 60 * scale, 390 * scale);
+      // Bến Bạch Đằng granite riverfront promenade
+      ctx.fillStyle = '#cfc5b4';
+      ctx.fillRect(toX(frame.beachX), toY(-195), (riverWest - frame.beachX) * scale, 390 * scale);
 
-      // Vice Beach Marina Pier & floating slips
+      // Sông Sài Gòn river channel
+      ctx.fillStyle = '#126e84';
+      ctx.fillRect(toX(riverWest), toY(-260), (riverEast - riverWest) * scale, 520 * scale);
+
+      // Thủ Thiêm / Vinhomes Central Park East Bank
+      ctx.fillStyle = '#335d42';
+      ctx.fillRect(toX(riverEast), toY(-195), (412 - riverEast) * scale, 390 * scale);
+
+      // Floating boat piers at Bến Bạch Đằng & Ba Son
       ctx.fillStyle = '#8b6a48';
-      ctx.fillRect(toX(196), toY(18), 72 * scale, 12 * scale);
-      ctx.fillRect(toX(244), toY(11), 16 * scale, 26 * scale);
-      // North Cove Dock
-      ctx.fillRect(toX(200), toY(-82), 42 * scale, 8 * scale);
+      ctx.fillRect(toX(166), toY(28), 30 * scale, 8 * scale);
+      ctx.fillRect(toX(166), toY(-82), 28 * scale, 8 * scale);
 
-      // Offshore Vice Keys Tropical Island
-      if (frame.islandPos) {
-        ctx.fillStyle = '#22b8c4';
-        ctx.beginPath();
-        ctx.arc(toX(frame.islandPos.x), toY(frame.islandPos.z), (frame.islandPos.radius + 10) * scale, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#c4a76e';
-        ctx.beginPath();
-        ctx.arc(toX(frame.islandPos.x), toY(frame.islandPos.z), frame.islandPos.radius * scale, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#3d704a';
-        ctx.beginPath();
-        ctx.arc(toX(frame.islandPos.x), toY(frame.islandPos.z), 15 * scale, 0, Math.PI * 2);
-        ctx.fill();
+      // East Bank boulevard & Landmark 81 plaza
+      ctx.fillStyle = '#626877';
+      ctx.fillRect(toX(285), toY(-150), 14 * scale, 300 * scale);
+      ctx.fillRect(toX(285), toY(-7), 56 * scale, 14 * scale);
+
+      // Bridges across Sông Sài Gòn (Cầu Ba Son & Cầu Thủ Thiêm)
+      ctx.fillStyle = '#cbd5e1';
+      for (const bz of frame.bridgeZs ?? [0, 140]) {
+        ctx.fillRect(toX(146), toY(bz - 7), 138 * scale, 14 * scale);
       }
 
-      // Road grid
+      // District 1 road grid
       ctx.strokeStyle = '#626877';
       ctx.lineWidth = 10 * scale;
       for (const rc of frame.roadCoords) {
@@ -92,9 +94,26 @@ export function Minimap({ getFrame }: MinimapProps) {
         ctx.stroke();
       }
 
-      // Highlight Neon Plaza
-      ctx.fillStyle = '#36586b';
+      // Highlight Phố đi bộ Nguyễn Huệ & Chợ Bến Thành blocks
+      ctx.fillStyle = '#b99d6d';
       ctx.fillRect(toX(15), toY(-55), 40 * scale, 40 * scale);
+      ctx.fillStyle = '#a85a3a';
+      ctx.fillRect(toX(17), toY(20), 36 * scale, 28 * scale);
+
+      // Landmark 81 gold/cyan diamond emblem
+      if (frame.landmark81) {
+        const lx = toX(frame.landmark81.x);
+        const ly = toY(frame.landmark81.z);
+        ctx.save();
+        ctx.translate(lx, ly);
+        ctx.rotate(Math.PI / 4);
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillRect(-5.5, -5.5, 11, 11);
+        ctx.strokeStyle = '#facc15';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(-5.5, -5.5, 11, 11);
+        ctx.restore();
+      }
 
       // Entities
       for (const e of frame.entities) {
@@ -151,6 +170,16 @@ export function Minimap({ getFrame }: MinimapProps) {
         } else if (e.type === 'pickup_armor') {
           ctx.fillStyle = '#26d9f5';
           ctx.fillRect(ex - 2.5, ey - 2.5, 5, 5);
+        } else if (e.type === 'roadblock') {
+          ctx.save();
+          ctx.translate(ex, ey);
+          ctx.rotate(-(e.heading ?? 0));
+          ctx.fillStyle = '#f97316';
+          ctx.fillRect(-6, -2.2, 12, 4.4);
+          ctx.fillStyle = '#dc2626';
+          ctx.fillRect(-3, -2.2, 3, 4.4);
+          ctx.fillRect(3, -2.2, 3, 4.4);
+          ctx.restore();
         } else if (e.type === 'garage') {
           ctx.fillStyle = '#4ade80';
           ctx.beginPath();

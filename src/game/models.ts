@@ -1,10 +1,32 @@
 import * as THREE from 'three';
 import { VEHICLE_SPECS, VehicleType } from './types';
 
+const _stdMatCache = new Map<string, THREE.MeshStandardMaterial>();
+function getCachedStdMat(key: string, color: number, roughness: number, metalness: number): THREE.MeshStandardMaterial {
+  let m = _stdMatCache.get(key);
+  if (!m) {
+    m = new THREE.MeshStandardMaterial({ color, roughness, metalness });
+    _stdMatCache.set(key, m);
+  }
+  return m;
+}
+const _sharedVehicleGlassMat = new THREE.MeshStandardMaterial({
+  color: 0x18304a,
+  roughness: 0.06,
+  metalness: 0.45,
+  envMapIntensity: 1.55,
+  transparent: true,
+  opacity: 0.44,
+  depthWrite: false,
+  side: THREE.DoubleSide,
+});
+const _sharedTireMat = new THREE.MeshStandardMaterial({ color: 0x141418, roughness: 0.9, metalness: 0.05 });
+const _sharedEyeMat = new THREE.MeshBasicMaterial({ color: 0x141418 });
+
 export interface VehicleRig {
   group: THREE.Group;
   bodyTilt: THREE.Group;
-  paintMat: THREE.MeshPhysicalMaterial;
+  paintMat: THREE.MeshStandardMaterial;
   wheels: THREE.Object3D[];
   frontSteerPivots: THREE.Object3D[];
   brakeLightsMat: THREE.MeshStandardMaterial;
@@ -60,6 +82,13 @@ export interface PalmTreeHandle {
   phase: number;
 }
 
+export interface FlagHandle {
+  mesh: THREE.Mesh;
+  basePositions: Float32Array;
+  width: number;
+  phase: number;
+}
+
 export function createContactShadow(
   texture: THREE.Texture,
   width: number,
@@ -100,7 +129,7 @@ export function createVehicleModel(
   primaryColor: number,
   shadowTexture: THREE.Texture,
   secondaryColor?: number,
-  options?: { isSwat?: boolean }
+  options?: { isSwat?: boolean; isTaxi?: boolean; flagTex?: THREE.Texture }
 ): VehicleRig {
   const spec = VEHICLE_SPECS[type];
   const group = new THREE.Group();
@@ -109,42 +138,25 @@ export function createVehicleModel(
 
   group.add(createContactShadow(shadowTexture, spec.width * 1.48, spec.length * 1.24));
 
-  const paintMat = new THREE.MeshPhysicalMaterial({
+  const paintMat = new THREE.MeshStandardMaterial({
     color: primaryColor,
-    roughness: type === 'truck' ? 0.42 : 0.2,
-    metalness: type === 'truck' ? 0.3 : 0.65,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.08,
+    roughness: type === 'truck' ? 0.36 : 0.16,
+    metalness: type === 'truck' ? 0.35 : 0.72,
+    envMapIntensity: 1.5,
   });
 
-  const trimMat = new THREE.MeshStandardMaterial({
-    color: secondaryColor ?? spec.secondaryColor ?? 0x161720,
-    roughness: 0.48,
-    metalness: 0.52,
-  });
+  const trimMat = getCachedStdMat(
+    `vtrim_${secondaryColor ?? spec.secondaryColor ?? 0x161720}`,
+    secondaryColor ?? spec.secondaryColor ?? 0x161720,
+    0.44,
+    0.58
+  );
 
-  const glassMat = new THREE.MeshPhysicalMaterial({
-    color: 0x1e3852,
-    roughness: 0.08,
-    metalness: 0.15,
-    clearcoat: 1.0,
-    transparent: true,
-    opacity: 0.30,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
+  const glassMat = _sharedVehicleGlassMat;
+  const tireMat = _sharedTireMat;
 
-  const tireMat = new THREE.MeshStandardMaterial({
-    color: 0x141418,
-    roughness: 0.9,
-    metalness: 0.05,
-  });
-
-  const rimMat = new THREE.MeshStandardMaterial({
-    color: type === 'supercar' ? 0xf5cf7a : type === 'bike' ? 0xff9f43 : 0xdbe0e8,
-    roughness: 0.2,
-    metalness: 0.92,
-  });
+  const rimColor = type === 'supercar' ? 0xf5cf7a : type === 'bike' ? 0xff9f43 : 0xdbe0e8;
+  const rimMat = getCachedStdMat(`vrim_${rimColor}`, rimColor, 0.2, 0.92);
 
   const headlightMat = new THREE.MeshStandardMaterial({
     color: 0xfff8de,
@@ -254,6 +266,27 @@ export function createVehicleModel(
     underglowMesh.position.y = 0.07;
     group.add(underglowMesh);
 
+    // Vietnamese scooter / motorbike detail: rear grab rail, mirrors, exhaust heat shield & plate
+    const grabRail = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.05, 0.24), chromeMat);
+    grabRail.position.set(0, 0.88, 0.96);
+    const plate = new THREE.Mesh(
+      new THREE.BoxGeometry(0.24, 0.16, 0.03),
+      new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.45 })
+    );
+    plate.position.set(0, 0.66, 1.12);
+    plate.rotation.x = 0.25;
+    const shield = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.12, 0.56), chromeMat);
+    shield.position.set(0.32, 0.44, 0.62);
+    bodyTilt.add(grabRail, plate, shield);
+    for (const mx of [-0.42, 0.42]) {
+      const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.26, 6), chromeMat);
+      stalk.position.set(mx, 1.18, -0.52);
+      stalk.rotation.z = mx < 0 ? 0.35 : -0.35;
+      const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.1, 0.04), trimMat);
+      mirror.position.set(mx * 1.16, 1.3, -0.52);
+      bodyTilt.add(stalk, mirror);
+    }
+
     // 2 Wheels (front steers)
     const wheelGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.2, 16);
     wheelGeo.rotateZ(Math.PI / 2);
@@ -265,7 +298,7 @@ export function createVehicleModel(
       group.add(pivot);
       const wm = new THREE.Group();
       const tire = new THREE.Mesh(wheelGeo, tireMat);
-      tire.castShadow = true;
+      tire.castShadow = false;
       wm.add(tire, new THREE.Mesh(rimGeo, rimMat));
       pivot.add(wm);
       wheels.push(wm);
@@ -300,13 +333,12 @@ export function createVehicleModel(
       roughness: 0.78,
       metalness: 0.04,
     });
-    const hullWhiteMat = new THREE.MeshPhysicalMaterial({
-      color: type === 'patrol_boat' ? 0xeaf0f6 : 0xf6f8fb,
-      roughness: 0.18,
-      metalness: 0.25,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.08,
-    });
+    const hullWhiteMat = getCachedStdMat(
+      `boatHull_${type === 'patrol_boat' ? 1 : 0}`,
+      type === 'patrol_boat' ? 0xeaf0f6 : 0xf6f8fb,
+      0.18,
+      0.28
+    );
     const rubRailMat = new THREE.MeshStandardMaterial({
       color: type === 'patrol_boat' ? 0xff5e2b : 0x1e2536,
       roughness: 0.55,
@@ -564,6 +596,26 @@ export function createVehicleModel(
     bodyTilt.add(bowBeam);
     headlightBeams.push(bowBeam);
 
+    // Optional Vietnamese flag mounted cleanly at the stern
+    if (options?.flagTex) {
+      const mast = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.032, 0.04, 1.85, 8),
+        chromeMat
+      );
+      mast.position.set(0, 1.85, bl * 0.36);
+      bodyTilt.add(mast);
+      const boatFlag = new THREE.Mesh(
+        new THREE.PlaneGeometry(1.12, 0.74, 8, 4),
+        new THREE.MeshStandardMaterial({
+          map: options.flagTex,
+          side: THREE.DoubleSide,
+          roughness: 0.65,
+        })
+      );
+      boatFlag.position.set(0.56, 2.38, bl * 0.36);
+      bodyTilt.add(boatFlag);
+    }
+
     return {
       group,
       bodyTilt,
@@ -579,6 +631,173 @@ export function createVehicleModel(
       driverSeat: { x: -0.46, y: 0.42, z: 0.52, scale: 0.78 },
       passengerSeat: { x: 0.46, y: 0.42, z: 0.52, scale: 0.78 },
       steeringWheel,
+    };
+  }
+
+  // Dedicated Saigon City Bus Rig (Xe Buýt TP.HCM green/white)
+  if (type === 'bus') {
+    const bw = spec.width;
+    const bl = spec.length;
+    const bh = spec.height;
+    const lowerMat = paintMat;
+    const upperWhiteMat = new THREE.MeshStandardMaterial({
+      color: 0xf4f7f5,
+      roughness: 0.34,
+      metalness: 0.14,
+    });
+    const busTrimMat = new THREE.MeshStandardMaterial({ color: 0x162028, roughness: 0.65 });
+    const busSeatMat = new THREE.MeshStandardMaterial({ color: 0x1e5c45, roughness: 0.8 });
+
+    // Lower skirt
+    const lower = new THREE.Mesh(new THREE.BoxGeometry(bw, 1.15, bl), lowerMat);
+    lower.position.y = 0.96;
+    lower.castShadow = true;
+    lower.receiveShadow = true;
+    bodyTilt.add(lower);
+
+    // Classic Saigon yellow accent belt stripe
+    const belt = new THREE.Mesh(
+      new THREE.BoxGeometry(bw + 0.05, 0.18, bl + 0.04),
+      new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.35 })
+    );
+    belt.position.y = 1.48;
+    bodyTilt.add(belt);
+
+    // Corner pillars + sleek roof so passengers/driver remain visible inside
+    for (const sx of [-bw * 0.46, bw * 0.46]) {
+      for (const sz of [-bl * 0.46, -bl * 0.14, bl * 0.18, bl * 0.46]) {
+        const pil = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.38, 0.16), upperWhiteMat);
+        pil.position.set(sx, 2.22, sz);
+        pil.castShadow = true;
+        bodyTilt.add(pil);
+      }
+    }
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(bw, 0.24, bl), upperWhiteMat);
+    roof.position.y = bh - 0.14;
+    roof.castShadow = true;
+    bodyTilt.add(roof);
+
+    // Rooftop AC pods
+    for (const az of [-1.4, 2.1]) {
+      const ac = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.28, 2.1), upperWhiteMat);
+      ac.position.set(0, bh + 0.06, az);
+      bodyTilt.add(ac);
+    }
+
+    // Hollow panoramic bus windows
+    const frontWin = new THREE.Mesh(new THREE.PlaneGeometry(bw * 0.92, 1.24), glassMat);
+    frontWin.position.set(0, 2.2, -bl * 0.5 - 0.01);
+    const backWin = new THREE.Mesh(new THREE.PlaneGeometry(bw * 0.88, 1.0), glassMat);
+    backWin.rotation.y = Math.PI;
+    backWin.position.set(0, 2.26, bl * 0.5 + 0.01);
+    const sideWinGeo = new THREE.PlaneGeometry(bl * 0.9, 1.18);
+    const lWin = new THREE.Mesh(sideWinGeo, glassMat);
+    lWin.rotation.y = Math.PI / 2;
+    lWin.position.set(-bw * 0.501, 2.22, 0);
+    const rWin = lWin.clone();
+    rWin.position.x = bw * 0.501;
+    bodyTilt.add(frontWin, backWin, lWin, rWin);
+
+    // LED Route Destination Header ("BEN THANH - LANDMARK 81")
+    const ledMat = new THREE.MeshBasicMaterial({ color: 0xffd23f });
+    const routeBoard = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.28, 0.08), ledMat);
+    routeBoard.position.set(0, 2.74, -bl * 0.5 - 0.02);
+    bodyTilt.add(routeBoard);
+
+    // Window mullions + side mirrors + license plates for realistic HCM City bus silhouette
+    for (const mz of [-2.8, -0.9, 0.9, 2.8]) {
+      for (const sx of [-bw * 0.506, bw * 0.506]) {
+        const mullion = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.2, 0.12), busTrimMat);
+        mullion.position.set(sx, 2.22, mz);
+        bodyTilt.add(mullion);
+      }
+    }
+    for (const sx of [-bw * 0.5 - 0.16, bw * 0.5 + 0.16]) {
+      const mArm = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.05, 0.05), busTrimMat);
+      mArm.position.set(sx * 0.96, 2.15, -bl * 0.45);
+      const mBody = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.42, 0.18), busTrimMat);
+      mBody.position.set(sx, 2.02, -bl * 0.45);
+      bodyTilt.add(mArm, mBody);
+    }
+    const busPlateMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.4 });
+    const busFrontPlate = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.16, 0.04), busPlateMat);
+    busFrontPlate.position.set(0, 0.58, -bl * 0.5 - 0.03);
+    const busRearPlate = busFrontPlate.clone();
+    busRearPlate.position.z = bl * 0.5 + 0.03;
+    bodyTilt.add(busFrontPlate, busRearPlate);
+
+    // Interior bus seats & driver station
+    const floor = new THREE.Mesh(new THREE.BoxGeometry(bw * 0.92, 0.14, bl * 0.92), busTrimMat);
+    floor.position.y = 1.46;
+    bodyTilt.add(floor);
+    for (let sz = -2.0; sz <= 3.6; sz += 1.4) {
+      for (const sx of [-0.72, 0.72]) {
+        const s = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.52, 0.56), busSeatMat);
+        s.position.set(sx, 1.72, sz);
+        bodyTilt.add(s);
+      }
+    }
+    const dash = new THREE.Mesh(new THREE.BoxGeometry(bw * 0.88, 0.44, 0.55), busTrimMat);
+    dash.position.set(0, 1.72, -bl * 0.41);
+    bodyTilt.add(dash);
+
+    const busSteering = new THREE.Mesh(
+      new THREE.TorusGeometry(0.22, 0.03, 6, 14),
+      busTrimMat
+    );
+    busSteering.position.set(-0.7, 1.98, -bl * 0.36);
+    busSteering.rotation.x = -0.5;
+    bodyTilt.add(busSteering);
+
+    // Headlights & taillights
+    for (const sx of [-0.9, 0.9]) {
+      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.22, 0.08), headlightMat);
+      hl.position.set(sx, 0.88, -bl * 0.5 - 0.02);
+      const tl = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.22, 0.08), brakeLightsMat);
+      tl.position.set(sx, 0.96, bl * 0.5 + 0.02);
+      bodyTilt.add(hl, tl);
+      const beam = createHeadlightBeamMesh(11.5, 2.6);
+      beam.position.set(sx, 0.8, -bl * 0.52);
+      bodyTilt.add(beam);
+      headlightBeams.push(beam);
+    }
+
+    // 4 heavy bus wheels
+    const bWheelGeo = new THREE.CylinderGeometry(0.5, 0.5, 0.32, 14);
+    bWheelGeo.rotateZ(Math.PI / 2);
+    const bRimGeo = new THREE.CylinderGeometry(0.28, 0.28, 0.35, 10);
+    bRimGeo.rotateZ(Math.PI / 2);
+    for (const [wx, wz, isFront] of [
+      [-bw * 0.48, -bl * 0.31, true],
+      [bw * 0.48, -bl * 0.31, true],
+      [-bw * 0.48, bl * 0.31, false],
+      [bw * 0.48, bl * 0.31, false],
+    ] as Array<[number, number, boolean]>) {
+      const pivot = new THREE.Group();
+      pivot.position.set(wx, 0.5, wz);
+      group.add(pivot);
+      const wm = new THREE.Group();
+      const tire = new THREE.Mesh(bWheelGeo, tireMat);
+      tire.castShadow = false;
+      wm.add(tire, new THREE.Mesh(bRimGeo, rimMat));
+      pivot.add(wm);
+      wheels.push(wm);
+      if (isFront) frontSteerPivots.push(pivot);
+    }
+
+    return {
+      group,
+      bodyTilt,
+      paintMat,
+      wheels,
+      frontSteerPivots,
+      brakeLightsMat,
+      headlightMat,
+      headlightBeams,
+      nitroFlames,
+      driverSeat: { x: -0.7, y: 0.96, z: -bl * 0.31, scale: 0.78 },
+      passengerSeat: { x: 0.7, y: 0.96, z: -2.0, scale: 0.78 },
+      steeringWheel: busSteering,
     };
   }
 
@@ -819,17 +1038,22 @@ export function createVehicleModel(
       bodyTilt.add(redBar, blueBar);
     }
   } else if (type === 'police') {
-    const doorBand = new THREE.Mesh(new THREE.BoxGeometry(w + 0.03, lowerH * 0.92, l * 0.42), trimMat);
-    doorBand.position.set(0, groundClearance + lowerH / 2, 0.05);
-    bodyTilt.add(doorBand);
+    // Vietnamese CSGT white/gold-yellow patrol cruiser with red reflective waist stripe
+    const goldMat = new THREE.MeshStandardMaterial({ color: 0xd9a82b, roughness: 0.38, metalness: 0.35 });
+    const redStripeMat = new THREE.MeshStandardMaterial({ color: 0xda251d, roughness: 0.35 });
+    const doorBand = new THREE.Mesh(new THREE.BoxGeometry(w + 0.03, lowerH * 0.56, l * 0.52), goldMat);
+    doorBand.position.set(0, groundClearance + lowerH * 0.46, 0.05);
+    const redLine = new THREE.Mesh(new THREE.BoxGeometry(w + 0.05, 0.09, l * 0.94), redStripeMat);
+    redLine.position.set(0, groundClearance + lowerH * 0.76, 0);
+    bodyTilt.add(doorBand, redLine);
     buildHollowCabin({
       cabW: w * 0.84,
       cabH: 0.6,
       cabL: l * 0.46,
       cabZ: 0.1,
       baseY: groundClearance + lowerH,
-      pillarMat: trimMat,
-      roofMat: trimMat,
+      pillarMat: paintMat,
+      roofMat: paintMat,
       seatX: 0.42,
       seatZ: 0.14,
     });
@@ -854,6 +1078,40 @@ export function createVehicleModel(
     blueBar.position.set(0.34, groundClearance + lowerH + 0.73, 0.05);
     bodyTilt.add(blueBar);
   }
+
+  // Optional glowing TAXI roof sign for green/yellow Saigon taxis
+  if (options?.isTaxi && type !== 'police') {
+    const taxiSign = new THREE.Mesh(
+      new THREE.BoxGeometry(0.76, 0.22, 0.32),
+      new THREE.MeshStandardMaterial({
+        color: 0xfacc15,
+        emissive: 0xeab308,
+        emissiveIntensity: 0.9,
+        roughness: 0.25,
+      })
+    );
+    taxiSign.position.set(0, groundClearance + lowerH + 0.72, 0.12);
+    bodyTilt.add(taxiSign);
+  }
+
+  // Side mirrors, front chrome grille & crisp Vietnamese license plates on all cars
+  for (const sx of [-w * 0.5 - 0.08, w * 0.5 + 0.08]) {
+    const mirrorHousing = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.11, 0.16), paintMat);
+    mirrorHousing.position.set(sx, groundClearance + lowerH + 0.12, -l * 0.16);
+    bodyTilt.add(mirrorHousing);
+  }
+  const grilleBar = new THREE.Mesh(new THREE.BoxGeometry(w * 0.44, 0.14, 0.06), chromeMat);
+  grilleBar.position.set(0, groundClearance + lowerH * 0.42, -l * 0.5 - 0.02);
+  bodyTilt.add(grilleBar);
+  const plateMat = new THREE.MeshStandardMaterial({
+    color: options?.isTaxi ? 0xfacc15 : type === 'police' ? 0x2563eb : 0xf1f5f9,
+    roughness: 0.42,
+  });
+  const frontPlate = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.14, 0.04), plateMat);
+  frontPlate.position.set(0, groundClearance + lowerH * 0.22, -l * 0.5 - 0.03);
+  const rearPlate = frontPlate.clone();
+  rearPlate.position.z = l * 0.5 + 0.03;
+  bodyTilt.add(frontPlate, rearPlate);
 
   // Headlights + soft light beams & taillights
   const hlGeo = new THREE.BoxGeometry(0.48, 0.16, 0.08);
@@ -918,7 +1176,7 @@ export function createVehicleModel(
     group.add(pivot);
     const wheelMesh = new THREE.Group();
     const tire = new THREE.Mesh(tireGeo, tireMat);
-    tire.castShadow = true;
+    tire.castShadow = false;
     wheelMesh.add(tire, new THREE.Mesh(rimGeo, rimMat));
     pivot.add(wheelMesh);
     wheels.push(wheelMesh);
@@ -971,6 +1229,7 @@ export function createCharacterModel(
     hasHeadphones?: boolean;
     hasBriefcase?: boolean;
     isThief?: boolean;
+    hasNonLa?: boolean;
   }
 ): CharacterRig {
   const group = new THREE.Group();
@@ -990,24 +1249,19 @@ export function createCharacterModel(
   const shadowMesh = createContactShadow(shadowTexture, 1.0, 1.0);
   group.add(shadowMesh);
 
-  const skinMat = new THREE.MeshStandardMaterial({ color: skinColor, roughness: 0.62, metalness: 0.04 });
-  const torsoMat = new THREE.MeshStandardMaterial({ color: shirtColor, roughness: 0.56, metalness: 0.08 });
-  const pantsMat = new THREE.MeshStandardMaterial({ color: pantsColor, roughness: 0.78, metalness: 0.04 });
-  const hairMat = new THREE.MeshStandardMaterial({
-    color: options?.hairColor ?? 0x241914,
-    roughness: 0.68,
-    metalness: 0.06,
-  });
-  const shoeMat = new THREE.MeshStandardMaterial({ color: 0xf2f4f8, roughness: 0.42, metalness: 0.08 });
-  const soleMat = new THREE.MeshStandardMaterial({ color: 0xd9dde6, roughness: 0.72 });
-  const shoeAccentMat = new THREE.MeshStandardMaterial({
-    color: options?.isEnemy ? 0xff3b5c : shirtColor,
-    roughness: 0.48,
-  });
-  const beltMat = new THREE.MeshStandardMaterial({ color: 0x161922, roughness: 0.48, metalness: 0.25 });
-  const goldMat = new THREE.MeshStandardMaterial({ color: 0xf5c85b, roughness: 0.22, metalness: 0.92 });
-  const darkLensMat = new THREE.MeshStandardMaterial({ color: 0x0b0e16, roughness: 0.08, metalness: 0.92 });
-  const eyeMat = new THREE.MeshBasicMaterial({ color: 0x141418 });
+  const skinMat = getCachedStdMat(`skin_${skinColor}`, skinColor, 0.62, 0.04);
+  const torsoMat = getCachedStdMat(`torso_${shirtColor}`, shirtColor, 0.56, 0.08);
+  const pantsMat = getCachedStdMat(`pants_${pantsColor}`, pantsColor, 0.78, 0.04);
+  const hc = options?.hairColor ?? 0x241914;
+  const hairMat = getCachedStdMat(`hair_${hc}`, hc, 0.68, 0.06);
+  const shoeMat = getCachedStdMat('shoe_w', 0xf2f4f8, 0.42, 0.08);
+  const soleMat = getCachedStdMat('sole_w', 0xd9dde6, 0.72, 0.04);
+  const shoeAccColor = options?.isEnemy ? 0xff3b5c : shirtColor;
+  const shoeAccentMat = getCachedStdMat(`shoeA_${shoeAccColor}`, shoeAccColor, 0.48, 0.04);
+  const beltMat = getCachedStdMat('belt', 0x161922, 0.48, 0.25);
+  const goldMat = getCachedStdMat('gold', 0xf5c85b, 0.22, 0.92);
+  const darkLensMat = getCachedStdMat('lens', 0x0b0e16, 0.08, 0.92);
+  const eyeMat = _sharedEyeMat;
   const sclMat = new THREE.MeshBasicMaterial({ color: 0xf6f6fa });
   const lipMat = new THREE.MeshStandardMaterial({
     color: isFeminine ? 0xa8555b : 0x9b6454,
@@ -1035,7 +1289,7 @@ export function createCharacterModel(
   const yoke = new THREE.Mesh(yokeGeo, torsoMat);
   yoke.position.set(0, 0.26, 0);
   yoke.scale.set(1.0, 0.82, 0.78);
-  yoke.castShadow = true;
+  yoke.castShadow = false;
   torsoGroup.add(yoke);
 
   // Subtle sculpted upper-back / jacket collar rim
@@ -1051,14 +1305,14 @@ export function createCharacterModel(
   const waist = new THREE.Mesh(waistGeo, pantsMat);
   waist.position.y = -0.17;
   waist.scale.set(1.02, 1.0, 0.72);
-  waist.castShadow = true;
+  waist.castShadow = false;
   torsoGroup.add(waist);
 
   const hipsGeo = new THREE.SphereGeometry(0.205, 14, 10);
   const hips = new THREE.Mesh(hipsGeo, pantsMat);
   hips.position.y = -0.26;
   hips.scale.set(1.05, 0.56, 0.72);
-  hips.castShadow = true;
+  hips.castShadow = false;
   torsoGroup.add(hips);
 
   // Fitted belt with gleaming metallic buckle
@@ -1096,7 +1350,7 @@ export function createCharacterModel(
   // Smooth Neck & Sculpted Head
   const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.082, 0.15, 12), skinMat);
   neck.position.set(0, 1.46, 0.01);
-  neck.castShadow = true;
+  neck.castShadow = false;
   group.add(neck);
 
   const headGroup = new THREE.Group();
@@ -1160,24 +1414,29 @@ export function createCharacterModel(
     headGroup.add(shades);
   }
 
-  // VCPD Peaked Police Cap + Gold Emblem & Chest Badge
+  // Vietnamese CSGT Golden-Khaki Peaked Cap + Red Band + Gold Star Emblem & Chest Badge
   if (isCop) {
-    const capNavy = new THREE.MeshStandardMaterial({ color: 0x101c38, roughness: 0.45, metalness: 0.2 });
-    const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.185, 0.16, 0.1, 14), capNavy);
-    crown.position.set(0, 0.145, 0.005);
-    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.022, 0.14), beltMat);
-    visor.position.set(0, 0.095, -0.15);
+    const capKhaki = new THREE.MeshStandardMaterial({ color: 0xd4b054, roughness: 0.52, metalness: 0.08 });
+    const capRedBand = new THREE.MeshStandardMaterial({ color: 0xc81e1e, roughness: 0.48 });
+    const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.188, 0.162, 0.095, 14), capKhaki);
+    crown.position.set(0, 0.15, 0.005);
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.166, 0.162, 0.032, 14), capRedBand);
+    band.position.set(0, 0.105, 0.005);
+    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.022, 0.14), new THREE.MeshStandardMaterial({ color: 0x2d2415, roughness: 0.35 }));
+    visor.position.set(0, 0.092, -0.15);
     visor.rotation.x = 0.2;
-    const emblem = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.055, 0.02), goldMat);
-    emblem.position.set(0, 0.15, -0.168);
-    headGroup.add(crown, visor, emblem);
+    const emblem = new THREE.Mesh(new THREE.OctahedronGeometry(0.032, 0), goldMat);
+    emblem.position.set(0, 0.152, -0.172);
+    headGroup.add(crown, band, visor, emblem);
 
     const badge = new THREE.Mesh(new THREE.OctahedronGeometry(0.038, 0), goldMat);
     badge.position.set(-0.095, 0.17, -0.145);
     badge.scale.set(1, 1.15, 0.4);
+    const redCollar = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.03, 0.02), capRedBand);
+    redCollar.position.set(0.085, 0.23, -0.13);
     const beltPouch = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.09, 0.08), beltMat);
     beltPouch.position.set(0.19, -0.14, -0.02);
-    torsoGroup.add(badge, beltPouch);
+    torsoGroup.add(badge, redCollar, beltPouch);
   }
 
   // VCPD SWAT Ballistic Helmet + Visor + Armored Tactical Vest
@@ -1219,6 +1478,17 @@ export function createCharacterModel(
     headGroup.add(beanie, cuff);
   }
 
+  // Iconic Vietnamese conical palm-leaf hat (Nón lá) for vendors & locals
+  if (options?.hasNonLa) {
+    const hatMat = new THREE.MeshStandardMaterial({ color: 0xe6cf9a, roughness: 0.85, side: THREE.DoubleSide });
+    const hat = new THREE.Mesh(new THREE.ConeGeometry(0.36, 0.22, 14, 1, true), hatMat);
+    hat.position.set(0, 0.22, 0);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.355, 0.012, 6, 16), new THREE.MeshStandardMaterial({ color: 0xb9965c, roughness: 0.9 }));
+    rim.rotation.x = Math.PI / 2;
+    rim.position.set(0, 0.11, 0);
+    headGroup.add(hat, rim);
+  }
+
   // Gym / Jogger athletic headband
   if (isGym || isJogger) {
     const bandMat = new THREE.MeshStandardMaterial({
@@ -1258,7 +1528,7 @@ export function createCharacterModel(
   const hairCap = new THREE.Mesh(new THREE.SphereGeometry(0.172, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.62), hairMat);
   hairCap.scale.set(0.95, 1.08, 1.02);
   hairCap.position.set(0, 0.02, 0.016);
-  hairCap.castShadow = true;
+  hairCap.castShadow = false;
   headGroup.add(hairCap);
 
   const hairBackNape = new THREE.Mesh(new THREE.SphereGeometry(0.145, 12, 10), hairMat);
@@ -1274,7 +1544,7 @@ export function createCharacterModel(
   const tailMain = new THREE.Mesh(new THREE.CapsuleGeometry(0.062, 0.24, 6, 12), hairMat);
   tailMain.position.set(0, -0.14, 0.09);
   tailMain.rotation.x = 0.42;
-  tailMain.castShadow = true;
+  tailMain.castShadow = false;
   const tailTip = new THREE.Mesh(new THREE.ConeGeometry(0.056, 0.14, 10), hairMat);
   tailTip.position.set(0, -0.31, 0.16);
   tailTip.rotation.x = Math.PI - 0.35;
@@ -1295,7 +1565,7 @@ export function createCharacterModel(
   quiff.rotation.y = 0.18;
   quiff.position.set(0, 0.165, -0.055);
   quiff.scale.set(0.85, 1.0, 1.15);
-  quiff.castShadow = true;
+  quiff.castShadow = false;
   const sideFade = new THREE.Mesh(new THREE.CylinderGeometry(0.155, 0.145, 0.08, 14), hairMat);
   sideFade.position.set(0, 0.06, 0.01);
   sideFade.scale.set(0.96, 1.0, 1.02);
@@ -1310,19 +1580,19 @@ export function createCharacterModel(
     pivot.position.set(side * shoulderX, 1.33, 0);
 
     const deltoid = new THREE.Mesh(new THREE.SphereGeometry(0.088, 10, 10), torsoMat);
-    deltoid.castShadow = true;
+    deltoid.castShadow = false;
     pivot.add(deltoid);
 
     const upperArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.2, 6, 10), torsoMat);
     upperArm.position.set(side * 0.02, -0.14, 0);
     upperArm.rotation.z = side * 0.06;
-    upperArm.castShadow = true;
+    upperArm.castShadow = false;
     pivot.add(upperArm);
 
     const forearm = new THREE.Mesh(new THREE.CapsuleGeometry(0.055, 0.21, 6, 10), skinMat);
     forearm.position.set(side * 0.032, -0.37, -0.015);
     forearm.rotation.x = -0.12;
-    forearm.castShadow = true;
+    forearm.castShadow = false;
     pivot.add(forearm);
 
     if (side === -1 && isProtag) {
@@ -1335,7 +1605,7 @@ export function createCharacterModel(
     const hand = new THREE.Mesh(new THREE.SphereGeometry(0.056, 10, 10), skinMat);
     hand.scale.set(0.95, 1.12, 0.85);
     hand.position.set(side * 0.034, -0.52, -0.03);
-    hand.castShadow = true;
+    hand.castShadow = false;
     pivot.add(hand);
 
     return pivot;
@@ -1350,7 +1620,8 @@ export function createCharacterModel(
   let weaponMesh: THREE.Object3D | undefined;
   if (options?.isPlayer || isLaw) {
     const gun = new THREE.Group();
-    gun.position.set(0.034, -0.52, -0.11);
+    gun.position.set(0.034, -0.53, -0.05);
+    gun.rotation.x = -Math.PI / 2;
     const gunMat = new THREE.MeshStandardMaterial({ color: 0x222630, roughness: 0.26, metalness: 0.86 });
     const gripMat = new THREE.MeshStandardMaterial({ color: 0x15171e, roughness: 0.72, metalness: 0.2 });
 
@@ -1368,16 +1639,16 @@ export function createCharacterModel(
     mag.rotation.x = -0.15;
     gun.add(receiver, barrel, grip, mag);
 
-    rightArm.add(gun);
-    weaponMesh = gun;
-
     muzzleFlash = new THREE.Mesh(
-      new THREE.SphereGeometry(0.16, 8, 8),
+      new THREE.SphereGeometry(0.14, 6, 6),
       new THREE.MeshBasicMaterial({ color: 0xffe68a })
     );
-    muzzleFlash.position.set(0.034, -0.49, -0.54);
+    muzzleFlash.position.set(0, 0.032, isSwat ? -0.58 : -0.46);
     muzzleFlash.visible = false;
-    rightArm.add(muzzleFlash);
+    gun.add(muzzleFlash);
+
+    rightArm.add(gun);
+    weaponMesh = gun;
   }
 
   // Articulated Legs (Tapered thigh + shin + sculpted two-tone athletic sneakers)
@@ -1387,12 +1658,12 @@ export function createCharacterModel(
 
     const thigh = new THREE.Mesh(new THREE.CapsuleGeometry(0.088, 0.25, 6, 12), pantsMat);
     thigh.position.set(0, -0.18, 0);
-    thigh.castShadow = true;
+    thigh.castShadow = false;
     pivot.add(thigh);
 
     const shin = new THREE.Mesh(new THREE.CapsuleGeometry(0.072, 0.26, 6, 12), pantsMat);
     shin.position.set(0, -0.5, 0.01);
-    shin.castShadow = true;
+    shin.castShadow = false;
     pivot.add(shin);
 
     // Sculpted athletic sneaker
@@ -1405,7 +1676,7 @@ export function createCharacterModel(
     upper.rotation.x = Math.PI / 2;
     upper.scale.set(1.02, 1.0, 0.86);
     upper.position.set(0, 0.012, -0.005);
-    upper.castShadow = true;
+    upper.castShadow = false;
     const accent = new THREE.Mesh(new THREE.BoxGeometry(0.138, 0.048, 0.085), shoeAccentMat);
     accent.position.set(0, 0.01, 0.07);
     shoeGroup.add(sole, upper, accent);
@@ -1427,7 +1698,7 @@ export function createCharacterModel(
     const sack = new THREE.Mesh(new THREE.CapsuleGeometry(0.145, 0.24, 6, 12), bagMat);
     sack.rotation.z = 0.28;
     sack.position.set(0.02, 0.08, 0.21);
-    sack.castShadow = true;
+    sack.castShadow = false;
     const tie = new THREE.Mesh(new THREE.TorusGeometry(0.095, 0.016, 6, 12), strapMat);
     tie.position.set(0.06, 0.24, 0.2);
     bagGroup.add(sack, tie);
@@ -1538,35 +1809,32 @@ export function createCharacterModel(
   };
 }
 
+const _palmTrunkMat = new THREE.MeshStandardMaterial({ color: 0x6b4d35, roughness: 0.94 });
+const _palmFrondMat = new THREE.MeshStandardMaterial({ color: 0x267542, roughness: 0.78, side: THREE.DoubleSide });
+const _palmFrondLightMat = new THREE.MeshStandardMaterial({ color: 0x358c4c, roughness: 0.74, side: THREE.DoubleSide });
+const _palmCoconutMat = new THREE.MeshStandardMaterial({ color: 0x52341c, roughness: 0.85 });
+const _palmNutGeo = new THREE.SphereGeometry(0.18, 6, 6);
+const _palmBladeGeo = new THREE.BoxGeometry(0.72, 0.08, 3.8);
+const _palmTipGeo = new THREE.BoxGeometry(0.46, 0.06, 2.0);
+const _palmSegGeos: THREE.CylinderGeometry[] = Array.from({ length: 7 }, (_, i) =>
+  new THREE.CylinderGeometry(0.32 - i * 0.03, 0.36 - i * 0.03, 1.0, 6)
+);
+
 export function createPalmTree(height = 9.5, lean = 0.16): PalmTreeHandle {
   const group = new THREE.Group();
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6b4d35, roughness: 0.94 });
-  const frondMat = new THREE.MeshStandardMaterial({
-    color: 0x267542,
-    roughness: 0.78,
-    side: THREE.DoubleSide,
-  });
-  const frondLightMat = new THREE.MeshStandardMaterial({
-    color: 0x358c4c,
-    roughness: 0.74,
-    side: THREE.DoubleSide,
-  });
-  const coconutMat = new THREE.MeshStandardMaterial({ color: 0x52341c, roughness: 0.85 });
-
   const segments = 7;
   let px = 0;
   let py = 0;
   for (let i = 0; i < segments; i++) {
     const segH = height / segments;
-    const rBottom = 0.36 - i * 0.03;
-    const rTop = 0.32 - i * 0.03;
-    const seg = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBottom, segH * 1.09, 8), trunkMat);
+    const seg = new THREE.Mesh(_palmSegGeos[i], _palmTrunkMat);
+    seg.scale.y = segH * 1.09;
     const angle = lean * (i / segments);
     px += Math.sin(angle) * segH * 0.65;
     seg.position.set(px, py + segH / 2, 0);
     seg.rotation.z = -angle;
-    seg.castShadow = true;
-    seg.receiveShadow = true;
+    seg.castShadow = i === 1 || i === 3;
+    seg.receiveShadow = false;
     group.add(seg);
     py += segH * 0.95;
   }
@@ -1576,25 +1844,25 @@ export function createPalmTree(height = 9.5, lean = 0.16): PalmTreeHandle {
   // Coconut cluster
   for (let c = 0; c < 4; c++) {
     const ca = (c / 4) * Math.PI * 2;
-    const nut = new THREE.Mesh(new THREE.SphereGeometry(0.18, 7, 7), coconutMat);
+    const nut = new THREE.Mesh(_palmNutGeo, _palmCoconutMat);
     nut.position.set(Math.cos(ca) * 0.24, -0.18, Math.sin(ca) * 0.24);
     crown.add(nut);
   }
-  const frondCount = 9;
+  const frondCount = 8;
   for (let i = 0; i < frondCount; i++) {
     const a = (i / frondCount) * Math.PI * 2;
     const frondPivot = new THREE.Group();
     frondPivot.rotation.y = a;
-    const mat = i % 2 === 0 ? frondMat : frondLightMat;
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.08, 3.8), mat);
+    const mat = i % 2 === 0 ? _palmFrondMat : _palmFrondLightMat;
+    const blade = new THREE.Mesh(_palmBladeGeo, mat);
     blade.position.set(0, 0.25, 1.8);
     blade.rotation.x = 0.34 + (i % 3) * 0.1;
-    blade.castShadow = true;
+    blade.castShadow = false;
     frondPivot.add(blade);
-    const tip = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.06, 2.0), mat);
+    const tip = new THREE.Mesh(_palmTipGeo, mat);
     tip.position.set(0, -0.62, 4.18);
     tip.rotation.x = 0.88;
-    tip.castShadow = true;
+    tip.castShadow = false;
     frondPivot.add(tip);
     crown.add(frondPivot);
   }
@@ -1602,25 +1870,34 @@ export function createPalmTree(height = 9.5, lean = 0.16): PalmTreeHandle {
   return { group, crown, phase: Math.random() * Math.PI * 2 };
 }
 
+const _lampPoleMat = new THREE.MeshStandardMaterial({ color: 0x262d38, roughness: 0.42, metalness: 0.8 });
+const _lampPoleGeo = new THREE.CylinderGeometry(0.11, 0.16, 6.8, 6);
+const _lampArmGeo = new THREE.BoxGeometry(1.7, 0.12, 0.14);
+const _lampHeadGeo = new THREE.BoxGeometry(0.65, 0.14, 0.3);
+const _lampBulbCache = new Map<number, THREE.MeshStandardMaterial>();
+
 export function createStreetLamp(neonColor: number): {
   group: THREE.Group;
   bulbMat: THREE.MeshStandardMaterial;
 } {
   const group = new THREE.Group();
-  const poleMat = new THREE.MeshStandardMaterial({ color: 0x262d38, roughness: 0.42, metalness: 0.8 });
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.16, 6.8, 8), poleMat);
+  const pole = new THREE.Mesh(_lampPoleGeo, _lampPoleMat);
   pole.position.y = 3.4;
   group.add(pole);
-  const arm = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.12, 0.14), poleMat);
+  const arm = new THREE.Mesh(_lampArmGeo, _lampPoleMat);
   arm.position.set(0.8, 6.75, 0);
   group.add(arm);
-  const bulbMat = new THREE.MeshStandardMaterial({
-    color: neonColor,
-    emissive: neonColor,
-    emissiveIntensity: 1.8,
-    roughness: 0.2,
-  });
-  const head = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.14, 0.3), bulbMat);
+  let bulbMat = _lampBulbCache.get(neonColor);
+  if (!bulbMat) {
+    bulbMat = new THREE.MeshStandardMaterial({
+      color: neonColor,
+      emissive: neonColor,
+      emissiveIntensity: 1.8,
+      roughness: 0.2,
+    });
+    _lampBulbCache.set(neonColor, bulbMat);
+  }
+  const head = new THREE.Mesh(_lampHeadGeo, bulbMat);
   head.position.set(1.45, 6.64, 0);
   group.add(head);
   return { group, bulbMat };
@@ -1767,51 +2044,56 @@ export function createLifeguardTower(): THREE.Group {
   return g;
 }
 
+const _umbPoleGeo = new THREE.CylinderGeometry(0.065, 0.075, 2.75, 6);
+const _umbCanopyGeo = new THREE.ConeGeometry(2.15, 0.72, 8);
+const _umbCapGeo = new THREE.ConeGeometry(0.7, 0.24, 8);
+const _umbPoleMat = new THREE.MeshStandardMaterial({ color: 0x855e3c, roughness: 0.8 });
+const _umbCapMat = new THREE.MeshStandardMaterial({ color: 0xede6d6, roughness: 0.8 });
+const _umbCanopyMatCache = new Map<number, THREE.MeshStandardMaterial>();
+
 export function createBeachUmbrella(color: number): THREE.Group {
   const g = new THREE.Group();
-  const pole = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.065, 0.075, 2.75, 8),
-    new THREE.MeshStandardMaterial({ color: 0x855e3c, roughness: 0.8 })
-  );
+  const pole = new THREE.Mesh(_umbPoleGeo, _umbPoleMat);
   pole.position.y = 1.37;
-  pole.castShadow = true;
   g.add(pole);
 
-  const canopy = new THREE.Mesh(
-    new THREE.ConeGeometry(2.15, 0.72, 8),
-    new THREE.MeshStandardMaterial({ color, roughness: 0.82, side: THREE.DoubleSide })
-  );
+  let canopyMat = _umbCanopyMatCache.get(color);
+  if (!canopyMat) {
+    canopyMat = new THREE.MeshStandardMaterial({ color, roughness: 0.82, side: THREE.DoubleSide });
+    _umbCanopyMatCache.set(color, canopyMat);
+  }
+  const canopy = new THREE.Mesh(_umbCanopyGeo, canopyMat);
   canopy.position.y = 2.68;
-  canopy.castShadow = true;
+  canopy.castShadow = false;
   g.add(canopy);
 
-  const cap = new THREE.Mesh(
-    new THREE.ConeGeometry(0.7, 0.24, 8),
-    new THREE.MeshStandardMaterial({ color: 0xede6d6, roughness: 0.8 })
-  );
+  const cap = new THREE.Mesh(_umbCapGeo, _umbCapMat);
   cap.position.y = 2.98;
   g.add(cap);
   return g;
 }
 
+const _loungeBaseGeo = new THREE.BoxGeometry(0.86, 0.12, 1.9);
+const _loungePadGeo = new THREE.BoxGeometry(0.78, 0.1, 1.2);
+const _loungeBackGeo = new THREE.BoxGeometry(0.78, 0.1, 0.75);
+const _loungeLegGeo = new THREE.BoxGeometry(0.1, 0.34, 0.1);
+const _loungeWoodMat = new THREE.MeshStandardMaterial({ color: 0x6e4f34, roughness: 0.85 });
+
 export function createLoungeChair(cushionColor: number): THREE.Group {
   const g = new THREE.Group();
-  const woodMat = new THREE.MeshStandardMaterial({ color: 0x6e4f34, roughness: 0.85 });
-  const cushionMat = new THREE.MeshStandardMaterial({ color: cushionColor, roughness: 0.82 });
-  const base = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.12, 1.9), woodMat);
+  const cushionMat = getCachedStdMat(`lounge_${cushionColor}`, cushionColor, 0.82, 0);
+  const base = new THREE.Mesh(_loungeBaseGeo, _loungeWoodMat);
   base.position.y = 0.34;
-  base.castShadow = true;
   g.add(base);
-  const pad = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.1, 1.2), cushionMat);
+  const pad = new THREE.Mesh(_loungePadGeo, cushionMat);
   pad.position.set(0, 0.43, 0.25);
   g.add(pad);
-  const back = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.1, 0.75), cushionMat);
+  const back = new THREE.Mesh(_loungeBackGeo, cushionMat);
   back.position.set(0, 0.62, -0.58);
   back.rotation.x = 0.56;
-  back.castShadow = true;
   g.add(back);
   for (const [lx, lz] of [[-0.36, -0.78], [0.36, -0.78], [-0.36, 0.78], [0.36, 0.78]]) {
-    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.34, 0.1), woodMat);
+    const leg = new THREE.Mesh(_loungeLegGeo, _loungeWoodMat);
     leg.position.set(lx, 0.17, lz);
     g.add(leg);
   }
@@ -1900,34 +2182,37 @@ export function createViceBlimp(): THREE.Group {
  * Sleek Vice City intersection traffic light pole with Red / Yellow / Green lamps
  * and pedestrian Walk / Stop signal box. Faces local +Z (toward approaching traffic).
  */
+const _tlPoleMat = new THREE.MeshStandardMaterial({ color: 0x252b38, roughness: 0.48, metalness: 0.78 });
+const _tlHousingMat = new THREE.MeshStandardMaterial({ color: 0x151922, roughness: 0.55, metalness: 0.45 });
+const _tlBaseGeo = new THREE.CylinderGeometry(0.28, 0.36, 0.32, 8);
+const _tlPoleGeo = new THREE.CylinderGeometry(0.11, 0.145, 6.2, 8);
+const _tlArmGeo = new THREE.CylinderGeometry(0.075, 0.09, 4.4, 6);
+const _tlHeadGeo = new THREE.BoxGeometry(0.58, 1.56, 0.42);
+const _tlSideHeadGeo = new THREE.BoxGeometry(0.42, 1.15, 0.32);
+
 export function createTrafficLight(): TrafficLightRig {
   const group = new THREE.Group();
-  const poleMat = new THREE.MeshStandardMaterial({ color: 0x252b38, roughness: 0.48, metalness: 0.78 });
-  const housingMat = new THREE.MeshStandardMaterial({ color: 0x151922, roughness: 0.55, metalness: 0.45 });
 
   // Vertical pole & base flange
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.36, 0.32, 10), poleMat);
+  const base = new THREE.Mesh(_tlBaseGeo, _tlPoleMat);
   base.position.y = 0.16;
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.145, 6.2, 10), poleMat);
+  const pole = new THREE.Mesh(_tlPoleGeo, _tlPoleMat);
   pole.position.y = 3.1;
-  pole.castShadow = true;
   group.add(base, pole);
 
   // Horizontal mast arm extending toward road center (+X)
-  const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.09, 4.4, 8), poleMat);
+  const arm = new THREE.Mesh(_tlArmGeo, _tlPoleMat);
   arm.rotation.z = Math.PI / 2;
   arm.position.set(2.2, 5.95, 0);
-  arm.castShadow = true;
   group.add(arm);
 
   // Signal head hanging from arm
-  const head = new THREE.Mesh(new THREE.BoxGeometry(0.58, 1.56, 0.42), housingMat);
+  const head = new THREE.Mesh(_tlHeadGeo, _tlHousingMat);
   head.position.set(3.4, 5.45, 0.06);
-  head.castShadow = true;
   group.add(head);
 
   // Side pole secondary signal head for pedestrians/near cars
-  const sideHead = new THREE.Mesh(new THREE.BoxGeometry(0.42, 1.15, 0.32), housingMat);
+  const sideHead = new THREE.Mesh(_tlSideHeadGeo, _tlHousingMat);
   sideHead.position.set(0, 3.85, 0.24);
   group.add(sideHead);
 
@@ -1980,7 +2265,7 @@ export function createTrafficLight(): TrafficLightRig {
   addHeadLamps(0, 3.85, 0.41, 0.72);
 
   // Pedestrian Walk / Don't Walk indicator box at eye level
-  const pedBox = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.62, 0.28), housingMat);
+  const pedBox = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.62, 0.28), _tlHousingMat);
   pedBox.position.set(0.28, 2.35, 0);
   group.add(pedBox);
 
@@ -2113,10 +2398,10 @@ export function createPoliceChopper(): PoliceChopperRig {
   const group = new THREE.Group();
   const hullMat = new THREE.MeshStandardMaterial({ color: 0x151e30, roughness: 0.35, metalness: 0.65 });
   const stripeMat = new THREE.MeshStandardMaterial({ color: 0xeef2f7, roughness: 0.38, metalness: 0.3 });
-  const glassMat = new THREE.MeshPhysicalMaterial({
+  const glassMat = new THREE.MeshStandardMaterial({
     color: 0x0b1626,
     roughness: 0.08,
-    metalness: 0.4,
+    metalness: 0.45,
     transparent: true,
     opacity: 0.65,
   });
@@ -2199,3 +2484,772 @@ export function createPoliceChopper(): PoliceChopperRig {
 
   return { group, mainRotor, tailRotor, redStrobe, blueStrobe, spotlightCone };
 }
+
+/**
+ * Vietnamese National Flag (Cờ Đỏ Sao Vàng) on stainless flagpole with waving cloth mesh.
+ */
+export function createVietnamFlag(
+  scale: number,
+  flagTex: THREE.Texture,
+  withStand = true
+): { group: THREE.Group; handle: FlagHandle } {
+  const group = new THREE.Group();
+  const chromeMat = new THREE.MeshStandardMaterial({
+    color: 0xe6ecf5,
+    roughness: 0.22,
+    metalness: 0.88,
+  });
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: 0xf5c842,
+    roughness: 0.2,
+    metalness: 0.92,
+  });
+
+  const poleH = 8.4 * scale;
+  const poleR = 0.09 * scale;
+  if (withStand) {
+    const base = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.45 * scale, 0.62 * scale, 0.36 * scale, 12),
+      new THREE.MeshStandardMaterial({ color: 0xb8b2a6, roughness: 0.72 })
+    );
+    base.position.y = 0.18 * scale;
+    base.receiveShadow = true;
+    group.add(base);
+  }
+
+  const pole = new THREE.Mesh(
+    new THREE.CylinderGeometry(poleR * 0.72, poleR, poleH, 10),
+    chromeMat
+  );
+  pole.position.y = poleH / 2;
+  pole.castShadow = true;
+  group.add(pole);
+
+  const finial = new THREE.Mesh(new THREE.SphereGeometry(poleR * 1.45, 10, 10), goldMat);
+  finial.position.y = poleH + poleR * 0.9;
+  group.add(finial);
+
+  const fw = 3.6 * scale;
+  const fh = 2.4 * scale; // Strict 3:2 proportion
+  const geo = new THREE.PlaneGeometry(fw, fh, 12, 6);
+  // Shift pivot to hoist edge so flag waves naturally out from the pole
+  geo.translate(fw / 2, 0, 0);
+  const posAttr = geo.attributes.position as THREE.BufferAttribute;
+  const basePositions = new Float32Array(posAttr.array);
+
+  const mat = new THREE.MeshStandardMaterial({
+    map: flagTex,
+    side: THREE.DoubleSide,
+    roughness: 0.62,
+    metalness: 0.04,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.set(poleR * 0.7, poleH - fh * 0.56, 0);
+  mesh.castShadow = true;
+  group.add(mesh);
+
+  return {
+    group,
+    handle: { mesh, basePositions, width: fw, phase: Math.random() * Math.PI * 2 },
+  };
+}
+
+/**
+ * Iconic Vincom Landmark 81 — 25 bundled bamboo-inspired glass skyscraper tubes (~132m tall).
+ */
+export function createLandmark81(signTex?: THREE.Texture): THREE.Group {
+  const g = new THREE.Group();
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0x3b8ab8,
+    emissive: 0x0d3654,
+    emissiveIntensity: 0.42,
+    roughness: 0.14,
+    metalness: 0.78,
+    envMapIntensity: 1.5,
+  });
+  const ribMat = new THREE.MeshStandardMaterial({
+    color: 0xcbe8ff,
+    emissive: 0x38bdf8,
+    emissiveIntensity: 0.65,
+    roughness: 0.25,
+    metalness: 0.6,
+  });
+  const baseStoneMat = new THREE.MeshStandardMaterial({ color: 0xe6e4de, roughness: 0.62 });
+
+  // Podium plaza base
+  const podium = new THREE.Mesh(new THREE.BoxGeometry(36, 10, 36), baseStoneMat);
+  podium.position.y = 5;
+  podium.castShadow = true;
+  podium.receiveShadow = true;
+  g.add(podium);
+
+  // 5x5 grid of stepped glass tubes replicating the signature bamboo silhouette
+  const heightMatrix = [
+    [34, 52, 68, 52, 34],
+    [52, 86, 104, 82, 48],
+    [68, 106, 128, 98, 62],
+    [48, 78, 94, 74, 44],
+    [32, 46, 58, 44, 30],
+  ];
+  const cell = 5.4;
+  for (let ix = 0; ix < 5; ix++) {
+    for (let iz = 0; iz < 5; iz++) {
+      const h = heightMatrix[ix][iz];
+      const tube = new THREE.Mesh(new THREE.BoxGeometry(cell - 0.18, h, cell - 0.18), glassMat);
+      const tx = (ix - 2) * cell;
+      const tz = (iz - 2) * cell;
+      tube.position.set(tx, h / 2, tz);
+      // Only cast shadow from central core tube so Landmark 81 doesn't render 25 redundant shadow volumes!
+      tube.castShadow = ix === 2 && iz === 2;
+      tube.receiveShadow = true;
+      g.add(tube);
+
+      // Slanted rooftop LED cap trim
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(cell - 0.1, 0.55, cell - 0.1), ribMat);
+      cap.position.set(tx, h + 0.1, tz);
+      g.add(cap);
+    }
+  }
+
+  // Tall stainless needle spire crowning Landmark 81
+  const spire = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.18, 0.85, 22, 10),
+    new THREE.MeshStandardMaterial({ color: 0xeef6ff, metalness: 0.9, roughness: 0.18 })
+  );
+  spire.position.y = 139;
+  g.add(spire);
+  const beacon = new THREE.Mesh(
+    new THREE.SphereGeometry(0.7, 10, 10),
+    new THREE.MeshBasicMaterial({ color: 0xff3b5c })
+  );
+  beacon.position.y = 150;
+  g.add(beacon);
+
+  if (signTex) {
+    const sign = new THREE.Mesh(
+      new THREE.PlaneGeometry(18, 4.2),
+      new THREE.MeshBasicMaterial({ map: signTex, side: THREE.DoubleSide })
+    );
+    sign.position.set(-18.2, 6.2, 0);
+    sign.rotation.y = -Math.PI / 2;
+    g.add(sign);
+  }
+  return g;
+}
+
+/**
+ * Iconic Bitexco Financial Tower — tapered lotus-bud skyscraper with projecting circular helipad.
+ */
+export function createBitexcoTower(): THREE.Group {
+  const g = new THREE.Group();
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0x2f6d94,
+    emissive: 0x0d2842,
+    emissiveIntensity: 0.35,
+    roughness: 0.16,
+    metalness: 0.78,
+    envMapIntensity: 1.5,
+  });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0xd8e8f5, roughness: 0.3, metalness: 0.75 });
+
+  // Tapered elliptical lotus-bud segments
+  const tiers: Array<[number, number, number, number]> = [
+    [13.5, 11.8, 22, 11],
+    [11.8, 10.6, 22, 33],
+    [10.6, 8.8, 18, 53],
+    [8.8, 6.2, 14, 69],
+  ];
+  for (const [rBot, rTop, h, cy] of tiers) {
+    const seg = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBot, h, 20), glassMat);
+    seg.scale.set(1.18, 1, 0.78);
+    seg.position.y = cy;
+    seg.castShadow = true;
+    seg.receiveShadow = true;
+    g.add(seg);
+  }
+
+  // Signature projecting circular helipad on floor 52
+  const padArm = new THREE.Mesh(new THREE.BoxGeometry(10.5, 1.35, 7.2), trimMat);
+  padArm.position.set(10.2, 54.5, 0);
+  g.add(padArm);
+  const padDisk = new THREE.Mesh(new THREE.CylinderGeometry(6.8, 6.4, 0.9, 24), trimMat);
+  padDisk.position.set(13.8, 55.2, 0);
+  padDisk.castShadow = true;
+  g.add(padDisk);
+  const padH = new THREE.Mesh(
+    new THREE.RingGeometry(4.2, 4.9, 24).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({ color: 0xfacc15, side: THREE.DoubleSide })
+  );
+  padH.position.set(13.8, 55.7, 0);
+  g.add(padH);
+
+  // Diagonal crown ring
+  const crown = new THREE.Mesh(new THREE.CylinderGeometry(6.4, 6.6, 1.4, 20), trimMat);
+  crown.scale.set(1.18, 1, 0.78);
+  crown.position.y = 76.2;
+  crown.rotation.z = 0.08;
+  g.add(crown);
+
+  return g;
+}
+
+/**
+ * Historic Chợ Bến Thành — cream-yellow Indochine hall, terracotta roofs & central square clock tower.
+ */
+export function createBenThanhMarket(
+  clockTex: THREE.Texture,
+  signTex: THREE.Texture
+): THREE.Group {
+  const g = new THREE.Group();
+  const wallMat = new THREE.MeshStandardMaterial({ color: 0xf1dca1, roughness: 0.78 });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0xe6e0d2, roughness: 0.72 });
+  const roofMat = new THREE.MeshStandardMaterial({ color: 0xb64a32, roughness: 0.85 });
+  const gateDark = new THREE.MeshStandardMaterial({ color: 0x3b2a1d, roughness: 0.88 });
+
+  // Main market hall
+  const hall = new THREE.Mesh(new THREE.BoxGeometry(36, 9.2, 28), wallMat);
+  hall.position.y = 4.6;
+  hall.castShadow = true;
+  hall.receiveShadow = true;
+  g.add(hall);
+
+  // Sloped terracotta gable roof
+  const mainRoof = new THREE.Mesh(new THREE.ConeGeometry(24, 5.2, 4), roofMat);
+  mainRoof.rotation.y = Math.PI / 4;
+  mainRoof.scale.set(1.22, 1, 0.94);
+  mainRoof.position.y = 11.7;
+  mainRoof.castShadow = true;
+  g.add(mainRoof);
+
+  // 4 Arched gate portals
+  for (const [gx, gz, ry] of [
+    [0, -14.2, Math.PI],
+    [0, 14.2, 0],
+    [-18.2, 0, -Math.PI / 2],
+    [18.2, 0, Math.PI / 2],
+  ]) {
+    const portal = new THREE.Mesh(new THREE.BoxGeometry(6.8, 6.2, 1.4), gateDark);
+    portal.position.set(gx, 3.1, gz);
+    portal.rotation.y = ry;
+    g.add(portal);
+  }
+
+  // Iconic Central Clock Tower at South/Main entrance (facing +Z)
+  const tower = new THREE.Mesh(new THREE.BoxGeometry(7.2, 18.5, 7.2), wallMat);
+  tower.position.set(0, 9.25, 13.5);
+  tower.castShadow = true;
+  g.add(tower);
+
+  const towerCap = new THREE.Mesh(new THREE.ConeGeometry(5.6, 4.4, 4), roofMat);
+  towerCap.rotation.y = Math.PI / 4;
+  towerCap.position.set(0, 20.6, 13.5);
+  g.add(towerCap);
+
+  // White clock trim & 4 clock dials
+  const dialMat = new THREE.MeshBasicMaterial({ map: clockTex });
+  for (const [dx, dz, ry] of [
+    [0, 3.66, 0],
+    [0, -3.66, Math.PI],
+    [3.66, 0, Math.PI / 2],
+    [-3.66, 0, -Math.PI / 2],
+  ]) {
+    const dial = new THREE.Mesh(new THREE.CircleGeometry(1.75, 20), dialMat);
+    dial.position.set(dx, 14.8, 13.5 + dz);
+    dial.rotation.y = ry;
+    g.add(dial);
+  }
+
+  const sign = new THREE.Mesh(
+    new THREE.PlaneGeometry(11.5, 2.4),
+    new THREE.MeshBasicMaterial({ map: signTex })
+  );
+  sign.position.set(0, 7.6, 17.3);
+  g.add(sign);
+
+  // Side accent cornice, market stall awnings & glowing clock bezel
+  const cornice = new THREE.Mesh(new THREE.BoxGeometry(37.2, 0.7, 29.2), trimMat);
+  cornice.position.y = 9.2;
+  g.add(cornice);
+
+  const awningColors = [0xdc2626, 0x0284c7, 0x16a34a, 0xea580c];
+  for (let i = -1; i <= 1; i += 2) {
+    const aMat = new THREE.MeshStandardMaterial({ color: awningColors[(i + 1) % 4], roughness: 0.78 });
+    const awningF = new THREE.Mesh(new THREE.BoxGeometry(9.5, 0.16, 2.8), aMat);
+    awningF.position.set(i * 11, 4.4, 15.1);
+    awningF.rotation.x = 0.24;
+    const awningB = awningF.clone();
+    awningB.position.z = -15.1;
+    awningB.rotation.x = -0.24;
+    g.add(awningF, awningB);
+  }
+  const clockBezelMat = new THREE.MeshStandardMaterial({ color: 0xf7f3ea, roughness: 0.4 });
+  for (const [dx, dz, ry] of [
+    [0, 3.63, 0],
+    [0, -3.63, Math.PI],
+    [3.63, 0, Math.PI / 2],
+    [-3.63, 0, -Math.PI / 2],
+  ]) {
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(1.88, 0.14, 6, 20), clockBezelMat);
+    ring.position.set(dx, 14.8, 13.5 + dz);
+    ring.rotation.y = ry;
+    g.add(ring);
+  }
+  // Warm portal transom glow at main south entrance
+  const warmGlow = new THREE.Mesh(
+    new THREE.PlaneGeometry(5.6, 5.2),
+    new THREE.MeshBasicMaterial({ color: 0xffd27a })
+  );
+  warmGlow.position.set(0, 2.9, 14.95);
+  g.add(warmGlow);
+
+  return g;
+}
+
+/**
+ * Iconic Nhà Thờ Đức Bà Sài Gòn — terracotta red-brick cathedral with twin bell towers & pointed spires.
+ */
+export function createNotreDameCathedral(): THREE.Group {
+  const g = new THREE.Group();
+  const brickMat = new THREE.MeshStandardMaterial({ color: 0xba4b35, roughness: 0.82 });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0xf1ebe0, roughness: 0.75 });
+  const slateMat = new THREE.MeshStandardMaterial({ color: 0x454c58, roughness: 0.65 });
+  const goldMat = new THREE.MeshStandardMaterial({ color: 0xf5c842, metalness: 0.9, roughness: 0.25 });
+
+  // Main nave body
+  const nave = new THREE.Mesh(new THREE.BoxGeometry(15, 13, 30), brickMat);
+  nave.position.y = 6.5;
+  nave.castShadow = true;
+  nave.receiveShadow = true;
+  g.add(nave);
+
+  const naveRoof = new THREE.Mesh(new THREE.ConeGeometry(12.2, 6.2, 4), slateMat);
+  naveRoof.rotation.y = Math.PI / 4;
+  naveRoof.scale.set(0.92, 1, 1.85);
+  naveRoof.position.y = 16;
+  g.add(naveRoof);
+
+  // Rose window above main front portal (+Z)
+  const rose = new THREE.Mesh(
+    new THREE.CircleGeometry(2.6, 20),
+    new THREE.MeshStandardMaterial({ color: 0x263f6b, emissive: 0x162b54, emissiveIntensity: 0.4 })
+  );
+  rose.position.set(0, 9.6, 15.1);
+  g.add(rose);
+
+  // Twin bell towers with zinc-slate spires & golden crosses
+  for (const tx of [-5.8, 5.8]) {
+    const tower = new THREE.Mesh(new THREE.BoxGeometry(5.6, 25, 5.6), brickMat);
+    tower.position.set(tx, 12.5, 13.2);
+    tower.castShadow = true;
+    g.add(tower);
+
+    const band = new THREE.Mesh(new THREE.BoxGeometry(6.0, 0.75, 6.0), trimMat);
+    band.position.set(tx, 18.5, 13.2);
+    g.add(band);
+
+    const spire = new THREE.Mesh(new THREE.ConeGeometry(3.6, 12.5, 4), slateMat);
+    spire.rotation.y = Math.PI / 4;
+    spire.position.set(tx, 31.2, 13.2);
+    spire.castShadow = true;
+    g.add(spire);
+
+    // Golden Cross
+    const vBar = new THREE.Mesh(new THREE.BoxGeometry(0.28, 2.5, 0.28), goldMat);
+    vBar.position.set(tx, 38.4, 13.2);
+    const hBar = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.28, 0.28), goldMat);
+    hBar.position.set(tx, 38.8, 13.2);
+    g.add(vBar, hBar);
+
+    // Recessed Gothic louver arch window on each bell tower
+    const bWin = new THREE.Mesh(new THREE.BoxGeometry(1.9, 4.4, 0.3), slateMat);
+    bWin.position.set(tx, 21.8, 16.0);
+    g.add(bWin);
+  }
+
+  // Front entrance portal frames, rose tracery ring & side stained glass lancets
+  const doorMat = new THREE.MeshStandardMaterial({ color: 0x3b2416, roughness: 0.85 });
+  const mainDoor = new THREE.Mesh(new THREE.BoxGeometry(3.8, 5.4, 0.6), doorMat);
+  mainDoor.position.set(0, 2.7, 15.1);
+  const doorTrim = new THREE.Mesh(new THREE.BoxGeometry(4.6, 6.2, 0.35), trimMat);
+  doorTrim.position.set(0, 3.1, 14.95);
+  const roseRing = new THREE.Mesh(new THREE.TorusGeometry(2.7, 0.22, 6, 20), trimMat);
+  roseRing.position.set(0, 9.6, 15.18);
+  g.add(doorTrim, mainDoor, roseRing);
+
+  const glassSideMat = new THREE.MeshStandardMaterial({ color: 0x2a4f7d, emissive: 0x162b54, emissiveIntensity: 0.32 });
+  for (const lz of [-9, -3, 3, 9]) {
+    for (const sx of [-7.58, 7.58]) {
+      const lancet = new THREE.Mesh(new THREE.BoxGeometry(0.18, 4.8, 1.5), glassSideMat);
+      lancet.position.set(sx, 6.8, lz);
+      g.add(lancet);
+    }
+  }
+
+  return g;
+}
+
+/**
+ * Historic Bưu Điện Trung Tâm Sài Gòn — colonial pastel yellow stucco & green arched shutters.
+ */
+export function createCentralPostOffice(): THREE.Group {
+  const g = new THREE.Group();
+  const yellowMat = new THREE.MeshStandardMaterial({ color: 0xf4ce6a, roughness: 0.78 });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0xf7f2e8, roughness: 0.7 });
+  const shutterMat = new THREE.MeshStandardMaterial({ color: 0x2f6e52, roughness: 0.68 });
+  const roofMat = new THREE.MeshStandardMaterial({ color: 0x8f3f2d, roughness: 0.85 });
+
+  const body = new THREE.Mesh(new THREE.BoxGeometry(34, 10.5, 19), yellowMat);
+  body.position.y = 5.25;
+  body.castShadow = true;
+  body.receiveShadow = true;
+  g.add(body);
+
+  // Vaulted center hall roof
+  const roof = new THREE.Mesh(new THREE.CylinderGeometry(8.5, 8.5, 34.4, 16, 1, false, 0, Math.PI), roofMat);
+  roof.rotation.z = Math.PI / 2;
+  roof.rotation.y = Math.PI / 2;
+  roof.position.y = 10.5;
+  roof.scale.set(1, 0.62, 1);
+  g.add(roof);
+
+  // Green arched colonial windows along front facade
+  for (let wx = -12; wx <= 12; wx += 4.8) {
+    const win = new THREE.Mesh(new THREE.BoxGeometry(2.1, 4.4, 0.35), shutterMat);
+    win.position.set(wx, 5.1, 9.6);
+    g.add(win);
+  }
+
+  // Classical pediment, pilasters & front portico entrance
+  const ped = new THREE.Mesh(new THREE.BoxGeometry(14, 1.2, 20), trimMat);
+  ped.position.y = 10.6;
+  const portico = new THREE.Mesh(new THREE.BoxGeometry(11.6, 0.8, 2.6), trimMat);
+  portico.position.set(0, 6.4, 10.6);
+  const archDoor = new THREE.Mesh(new THREE.BoxGeometry(4.4, 5.4, 0.4), shutterMat);
+  archDoor.position.set(0, 2.7, 9.65);
+  const clockDisc = new THREE.Mesh(
+    new THREE.CircleGeometry(1.25, 16),
+    new THREE.MeshBasicMaterial({ color: 0xfef9e7 })
+  );
+  clockDisc.position.set(0, 8.9, 9.75);
+  g.add(ped, portico, archDoor, clockDisc);
+  for (let px = -15.5; px <= 15.5; px += 6.2) {
+    const pil = new THREE.Mesh(new THREE.BoxGeometry(0.95, 10.4, 0.65), trimMat);
+    pil.position.set(px, 5.2, 9.65);
+    g.add(pil);
+  }
+
+  return g;
+}
+
+/**
+ * Arched Bridge Deck Height helper shared between city physics & Cầu Ba Son / Cầu Thủ Thiêm mesh.
+ */
+export function getBridgeDeckY(
+  x: number,
+  startX: number,
+  endX: number,
+  maxY: number
+): number {
+  const t = THREE.MathUtils.clamp((x - startX) / (endX - startX), 0, 1);
+  return Math.sin(t * Math.PI) * maxY;
+}
+
+/**
+ * Iconic Cầu Ba Son (cable-stayed asymmetric slanted white pylon) crossing Sông Sài Gòn
+ * with Vietnamese national flags waving along both railings.
+ */
+export function createBaSonBridge(
+  flagTex: THREE.Texture,
+  flagsOut: FlagHandle[],
+  options?: { isMain?: boolean; roadTex?: THREE.Texture; maxY?: number; startX?: number; endX?: number }
+): THREE.Group {
+  const g = new THREE.Group();
+  const isMain = options?.isMain ?? true;
+  const startX = options?.startX ?? 146;
+  const endX = options?.endX ?? 284;
+  const maxY = options?.maxY ?? (isMain ? 8.4 : 6.4);
+  const deckW = isMain ? 16.5 : 14.5;
+
+  const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf4f7fb, roughness: 0.38, metalness: 0.25 });
+  const concreteMat = new THREE.MeshStandardMaterial({ color: 0x8e96a2, roughness: 0.85 });
+  const roadMat = options?.roadTex
+    ? new THREE.MeshStandardMaterial({ map: options.roadTex, roughness: 0.82 })
+    : new THREE.MeshStandardMaterial({ color: 0x262932, roughness: 0.86 });
+  const railMat = new THREE.MeshStandardMaterial({ color: 0xdce4ef, roughness: 0.45, metalness: 0.65 });
+  const cableMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
+
+  // Segmented smooth arched deck so vehicles ride smoothly up & down
+  const segs = 22;
+  const segLen = (endX - startX) / segs;
+  for (let i = 0; i < segs; i++) {
+    const x0 = startX + i * segLen;
+    const x1 = x0 + segLen;
+    const y0 = getBridgeDeckY(x0, startX, endX, maxY);
+    const y1 = getBridgeDeckY(x1, startX, endX, maxY);
+    const cx = (x0 + x1) / 2;
+    const cy = (y0 + y1) / 2;
+    const slope = Math.atan2(y1 - y0, x1 - x0);
+    const len = Math.hypot(x1 - x0, y1 - y0) + 0.14;
+
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(len, 0.72, deckW), concreteMat);
+    slab.position.set(cx, cy - 0.36, 0);
+    slab.rotation.z = slope;
+    slab.castShadow = true;
+    slab.receiveShadow = true;
+    g.add(slab);
+
+    const asphalt = new THREE.Mesh(new THREE.BoxGeometry(len, 0.12, deckW - 2.2), roadMat);
+    asphalt.position.set(cx, cy + 0.02, 0);
+    asphalt.rotation.z = slope;
+    asphalt.receiveShadow = true;
+    g.add(asphalt);
+
+    // Side safety guardrails
+    for (const sz of [-deckW / 2 + 0.25, deckW / 2 - 0.25]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(len, 0.95, 0.32), railMat);
+      rail.position.set(cx, cy + 0.48, sz);
+      rail.rotation.z = slope;
+      g.add(rail);
+    }
+
+    // River piers spaced wide enough for speedboats to cruise underneath
+    if (i === 4 || i === 11 || i === 18) {
+      const pier = new THREE.Mesh(new THREE.BoxGeometry(2.4, cy + 5.5, deckW * 0.72), concreteMat);
+      pier.position.set(cx, (cy - 5.5) / 2, 0);
+      pier.castShadow = true;
+      g.add(pier);
+    }
+
+    // Vietnamese flags proudly lining both sides of Cầu Ba Son!
+    if (isMain ? i % 3 === 1 : i % 5 === 2) {
+      for (const sz of [-deckW / 2 + 0.25, deckW / 2 - 0.25]) {
+        const fl = createVietnamFlag(0.85, flagTex, false);
+        fl.group.position.set(cx, cy + 0.85, sz);
+        g.add(fl.group);
+        flagsOut.push(fl.handle);
+      }
+    }
+  }
+
+  // Asymmetric slanted white cable-stayed pylon for Cầu Ba Son
+  if (isMain) {
+    const pylonX = 216;
+    const baseY = -4.2;
+    const topX = 204;
+    const topY = 56;
+    for (const lz of [-deckW / 2 - 0.8, deckW / 2 + 0.8]) {
+      const dir = new THREE.Vector3(topX - pylonX, topY - baseY, -lz * 0.28);
+      const len = dir.length();
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(2.6, len, 2.2), whiteMat);
+      leg.position.set((pylonX + topX) / 2, (baseY + topY) / 2, lz * 0.86);
+      leg.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.clone().normalize());
+      leg.castShadow = true;
+      g.add(leg);
+    }
+    const crossBeam = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.8, deckW * 0.9), whiteMat);
+    crossBeam.position.set(topX + 1.4, topY - 4, 0);
+    g.add(crossBeam);
+
+    // Sleek fan of white stay cables anchoring both deck spans
+    const anchorXs = [156, 168, 180, 192, 224, 238, 252, 266, 278];
+    for (const ax of anchorXs) {
+      const ay = getBridgeDeckY(ax, startX, endX, maxY) + 0.4;
+      for (const side of [-1, 1]) {
+        const pStart = new THREE.Vector3(topX + 1.0, topY - 6 + Math.abs(ax - 210) * -0.09, side * 5.2);
+        const pEnd = new THREE.Vector3(ax, ay, side * (deckW / 2 - 0.3));
+        const dist = pStart.distanceTo(pEnd);
+        const cable = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, dist, 5), cableMat);
+        cable.position.copy(pStart).add(pEnd).multiplyScalar(0.5);
+        cable.quaternion.setFromUnitVectors(
+          new THREE.Vector3(0, 1, 0),
+          pEnd.clone().sub(pStart).normalize()
+        );
+        g.add(cable);
+      }
+    }
+
+    // Monumental Vietnamese Flag atop Cầu Ba Son pylon
+    const crownFlag = createVietnamFlag(1.45, flagTex, false);
+    crownFlag.group.position.set(topX + 1.2, topY - 2.6, 0);
+    g.add(crownFlag.group);
+    flagsOut.push(crownFlag.handle);
+  }
+
+  return g;
+}
+
+export interface RoadblockRig {
+  group: THREE.Group;
+  redLamp: THREE.MeshBasicMaterial;
+  blueLamp: THREE.MeshBasicMaterial;
+}
+
+/**
+ * CSGT / CSCĐ tactical roadblock barricade (spawns dynamically at Wanted 3-5 stars).
+ * Can be rammed and smashed apart at high speed!
+ */
+export function createRoadblockBarricade(): RoadblockRig {
+  const group = new THREE.Group();
+  const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf4f6f9, roughness: 0.45 });
+  const redMat = new THREE.MeshStandardMaterial({ color: 0xda251d, roughness: 0.42 });
+  const steelMat = new THREE.MeshStandardMaterial({ color: 0x2a3140, roughness: 0.5, metalness: 0.6 });
+  const coneMat = new THREE.MeshStandardMaterial({ color: 0xff621a, roughness: 0.55 });
+
+  // Horizontal striped barrier beam (3.6m wide)
+  const segCount = 6;
+  const segW = 0.6;
+  for (let i = 0; i < segCount; i++) {
+    const seg = new THREE.Mesh(
+      new THREE.BoxGeometry(segW, 0.36, 0.14),
+      i % 2 === 0 ? redMat : whiteMat
+    );
+    seg.position.set((i - (segCount - 1) / 2) * segW, 0.92, 0);
+    seg.castShadow = true;
+    group.add(seg);
+  }
+  const lowBar = new THREE.Mesh(new THREE.BoxGeometry(3.55, 0.18, 0.12), whiteMat);
+  lowBar.position.set(0, 0.48, 0);
+  group.add(lowBar);
+
+  // Steel A-frame legs
+  for (const lx of [-1.45, 1.45]) {
+    const legF = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.15, 0.1), steelMat);
+    legF.position.set(lx, 0.54, 0.22);
+    legF.rotation.x = -0.32;
+    const legB = legF.clone();
+    legB.position.z = -0.22;
+    legB.rotation.x = 0.32;
+    group.add(legF, legB);
+  }
+
+  // Flashing red & blue strobe beacons on top
+  const redLamp = new THREE.MeshBasicMaterial({ color: 0xff2244 });
+  const blueLamp = new THREE.MeshBasicMaterial({ color: 0x2299ff });
+  const lampL = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 8), redLamp);
+  lampL.position.set(-1.35, 1.24, 0);
+  const lampR = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 8), blueLamp);
+  lampR.position.set(1.35, 1.24, 0);
+  group.add(lampL, lampR);
+
+  // Flanking reflective orange traffic cones
+  for (const cx of [-2.45, 2.45]) {
+    const coneBase = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.08, 0.46), steelMat);
+    coneBase.position.set(cx, 0.04, 0.28);
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.65, 8), coneMat);
+    cone.position.set(cx, 0.38, 0.28);
+    cone.castShadow = false;
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.11, 0.14, 8), whiteMat);
+    band.position.set(cx, 0.46, 0.28);
+    group.add(coneBase, cone, band);
+  }
+
+  return { group, redLamp, blueLamp };
+}
+
+/**
+ * Authentic Vietnamese sidewalk Bánh Mì cart (xe bánh mì Sài Gòn) — lightweight composite prop.
+ */
+const _bmSteelMat = new THREE.MeshStandardMaterial({ color: 0xd1d5db, roughness: 0.35, metalness: 0.72 });
+const _bmGlassMat = new THREE.MeshStandardMaterial({ color: 0xbae6fd, transparent: true, opacity: 0.42, roughness: 0.08 });
+const _bmDarkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85 });
+const _bmBreadMat = new THREE.MeshStandardMaterial({ color: 0xd99142, roughness: 0.88 });
+const _bmBaseGeo = new THREE.BoxGeometry(1.65, 0.86, 0.82);
+const _bmCabGeo = new THREE.BoxGeometry(1.55, 0.56, 0.72);
+const _bmRoofGeo = new THREE.BoxGeometry(1.95, 0.08, 1.22);
+const _bmPoleGeo = new THREE.CylinderGeometry(0.03, 0.03, 1.1, 6);
+const _bmBreadGeo = new THREE.BoxGeometry(0.95, 0.14, 0.36);
+const _bmWheelGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.08, 8);
+
+export function createBanhMiCart(awningColor = 0xdc2626): THREE.Group {
+  const g = new THREE.Group();
+  const awningMat = getCachedStdMat(`bm_awn_${awningColor}`, awningColor, 0.78, 0);
+
+  const base = new THREE.Mesh(_bmBaseGeo, _bmSteelMat);
+  base.position.y = 0.66;
+  const cabinet = new THREE.Mesh(_bmCabGeo, _bmGlassMat);
+  cabinet.position.y = 1.37;
+  const roof = new THREE.Mesh(_bmRoofGeo, awningMat);
+  roof.position.y = 2.15;
+  roof.rotation.x = 0.08;
+  g.add(base, cabinet, roof);
+
+  for (const [px, pz] of [[-0.78, -0.36], [0.78, -0.36], [-0.78, 0.36], [0.78, 0.36]]) {
+    const p = new THREE.Mesh(_bmPoleGeo, _bmSteelMat);
+    p.position.set(px, 1.62, pz);
+    g.add(p);
+  }
+  const bread = new THREE.Mesh(_bmBreadGeo, _bmBreadMat);
+  bread.position.set(-0.15, 1.2, 0);
+  g.add(bread);
+
+  for (const wx of [-0.62, 0.62]) {
+    const wheel = new THREE.Mesh(_bmWheelGeo, _bmDarkMat);
+    wheel.rotation.x = Math.PI / 2;
+    wheel.position.set(wx, 0.22, 0.42);
+    g.add(wheel);
+  }
+  return g;
+}
+
+const _cafeTableMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.45, metalness: 0.35 });
+const _cafeCupMat = new THREE.MeshStandardMaterial({ color: 0x3f230f, roughness: 0.3 });
+const _cafeTopGeo = new THREE.BoxGeometry(0.92, 0.05, 0.72);
+const _cafeLegGeo = new THREE.CylinderGeometry(0.025, 0.025, 0.54, 6);
+const _cafeCupGeo = new THREE.CylinderGeometry(0.045, 0.036, 0.12, 6);
+const _cafeStoolGeo = new THREE.BoxGeometry(0.32, 0.32, 0.32);
+
+export function createCafeTableSet(stoolColor = 0x2563eb): THREE.Group {
+  const g = new THREE.Group();
+  const stoolMat = getCachedStdMat(`cafe_stool_${stoolColor}`, stoolColor, 0.55, 0);
+
+  const top = new THREE.Mesh(_cafeTopGeo, _cafeTableMat);
+  top.position.y = 0.54;
+  g.add(top);
+  for (const [lx, lz] of [[-0.4, -0.3], [0.4, -0.3], [-0.4, 0.3], [0.4, 0.3]]) {
+    const leg = new THREE.Mesh(_cafeLegGeo, _cafeTableMat);
+    leg.position.set(lx, 0.27, lz);
+    g.add(leg);
+  }
+  const cup = new THREE.Mesh(_cafeCupGeo, _cafeCupMat);
+  cup.position.set(0.16, 0.62, 0.06);
+  g.add(cup);
+
+  for (const sx of [-0.68, 0.68]) {
+    const stool = new THREE.Mesh(_cafeStoolGeo, stoolMat);
+    stool.position.set(sx, 0.16, 0);
+    g.add(stool);
+  }
+  return g;
+}
+
+const _blTrunkMat = new THREE.MeshStandardMaterial({ color: 0x5b4231, roughness: 0.92 });
+const _blLeafDarkMat = new THREE.MeshStandardMaterial({ color: 0x2e6f3d, roughness: 0.85 });
+const _blTrunkGeo = new THREE.CylinderGeometry(0.28, 0.42, 4.2, 6);
+const _blCanopyGeo1 = new THREE.IcosahedronGeometry(2.3, 0);
+const _blCanopyGeo2 = new THREE.IcosahedronGeometry(1.75, 0);
+const _blCanopyGeo3 = new THREE.IcosahedronGeometry(1.45, 0);
+
+export function createBroadleafTree(scale = 1.0, blossomColor?: number): THREE.Group {
+  const g = new THREE.Group();
+  const leafLight = getCachedStdMat(`bl_leaf_${blossomColor ?? 0x4ca353}`, blossomColor ?? 0x4ca353, 0.82, 0);
+
+  const trunk = new THREE.Mesh(_blTrunkGeo, _blTrunkMat);
+  trunk.position.y = 2.1;
+  trunk.castShadow = true;
+  g.add(trunk);
+
+  const c1 = new THREE.Mesh(_blCanopyGeo1, _blLeafDarkMat);
+  c1.scale.set(1.25, 0.72, 1.25);
+  c1.position.set(0, 4.9, 0);
+  const c2 = new THREE.Mesh(_blCanopyGeo2, leafLight);
+  c2.scale.set(1.15, 0.75, 1.15);
+  c2.position.set(0.9, 5.7, 0.6);
+  const c3 = new THREE.Mesh(_blCanopyGeo3, leafLight);
+  c3.scale.set(1.1, 0.7, 1.1);
+  c3.position.set(-1.1, 5.2, -0.5);
+  g.add(c1, c2, c3);
+
+  g.scale.setScalar(scale);
+  return g;
+}
+

@@ -9,6 +9,7 @@ export type VehicleType =
   | 'truck'
   | 'police'
   | 'bike'
+  | 'bus'
   | 'speedboat'
   | 'jetski'
   | 'patrol_boat';
@@ -38,7 +39,19 @@ export type PedPersonality =
   | 'selfie'
   | 'business'
   | 'chatter'
-  | 'beach_chill';
+  | 'beach_chill'
+  | 'street_vendor'
+  | 'cafe_sitter';
+
+export type PedTrait = 'friendly' | 'shy' | 'bold' | 'grumpy' | 'chill';
+
+export const PED_TRAIT_LABELS: Record<PedTrait, string> = {
+  friendly: 'Thân thiện',
+  shy: 'Rụt rè',
+  bold: 'Mạnh dạn',
+  grumpy: 'Khó tính',
+  chill: 'Thoải mái',
+};
 
 export const PED_PERSONALITY_LABELS: Record<PedPersonality, string> = {
   walker: 'Người đi bộ',
@@ -51,7 +64,9 @@ export const PED_PERSONALITY_LABELS: Record<PedPersonality, string> = {
   selfie: 'Chụp ảnh check-in',
   business: 'Doanh nhân',
   chatter: 'Đang tán gẫu',
-  beach_chill: 'Khách bãi biển',
+  beach_chill: 'Khách dạo bờ sông',
+  street_vendor: 'Người bán hàng rong',
+  cafe_sitter: 'Khách uống cà phê',
 };
 
 export interface VehicleSpec {
@@ -142,7 +157,7 @@ export const VEHICLE_SPECS: Record<VehicleType, VehicleSpec> = {
   },
   police: {
     type: 'police',
-    name: 'VCPD Interceptor',
+    name: 'CSGT Tuần Tra',
     maxSpeed: 51,
     accel: 29,
     brake: 37,
@@ -151,12 +166,26 @@ export const VEHICLE_SPECS: Record<VehicleType, VehicleSpec> = {
     width: 2.2,
     length: 5.0,
     height: 1.48,
-    defaultColor: 0x141824,
-    secondaryColor: 0xf2f4f8,
+    defaultColor: 0xf4f6f9,
+    secondaryColor: 0xd9a82b,
+  },
+  bus: {
+    type: 'bus',
+    name: 'Xe Buýt TP.HCM',
+    maxSpeed: 34,
+    accel: 16,
+    brake: 26,
+    turnRate: 1.58,
+    driftGrip: 0.92,
+    width: 2.65,
+    length: 9.8,
+    height: 3.1,
+    defaultColor: 0x168a4b,
+    secondaryColor: 0xf4f7fb,
   },
   speedboat: {
     type: 'speedboat',
-    name: 'Squalo Vice GT',
+    name: 'Cano Cao Tốc SG',
     maxSpeed: 54,
     accel: 30,
     brake: 22,
@@ -184,7 +213,7 @@ export const VEHICLE_SPECS: Record<VehicleType, VehicleSpec> = {
   },
   patrol_boat: {
     type: 'patrol_boat',
-    name: 'Tuần Duyên VCPD',
+    name: 'Cảnh Sát Đường Thủy',
     maxSpeed: 50,
     accel: 26,
     brake: 24,
@@ -340,11 +369,53 @@ export interface WantedTierInfo {
 
 export const WANTED_TIERS: WantedTierInfo[] = [
   { stars: 0, label: '', threshold: 0, escapeSeconds: 0, sightRange: 0, maxVehicles: 0, maxFootCops: 0, useSwat: false, useChopper: false },
-  { stars: 1, label: 'Cảnh Báo', threshold: 35, escapeSeconds: 10, sightRange: 52, maxVehicles: 1, maxFootCops: 2, useSwat: false, useChopper: false },
-  { stars: 2, label: 'Truy Nã', threshold: 135, escapeSeconds: 16, sightRange: 64, maxVehicles: 2, maxFootCops: 3, useSwat: false, useChopper: false },
-  { stars: 3, label: 'Vây Bắt', threshold: 280, escapeSeconds: 24, sightRange: 78, maxVehicles: 3, maxFootCops: 4, useSwat: true, useChopper: false },
-  { stars: 4, label: 'Đặc Nhiệm SWAT', threshold: 470, escapeSeconds: 34, sightRange: 92, maxVehicles: 4, maxFootCops: 5, useSwat: true, useChopper: true },
-  { stars: 5, label: 'Phong Tỏa Thành Phố', threshold: 720, escapeSeconds: 46, sightRange: 108, maxVehicles: 5, maxFootCops: 7, useSwat: true, useChopper: true },
+  { stars: 1, label: 'Cảnh Báo CSGT', threshold: 35, escapeSeconds: 10, sightRange: 52, maxVehicles: 1, maxFootCops: 2, useSwat: false, useChopper: false },
+  { stars: 2, label: 'Truy Nã CSGT', threshold: 135, escapeSeconds: 16, sightRange: 64, maxVehicles: 2, maxFootCops: 3, useSwat: false, useChopper: false },
+  { stars: 3, label: 'Chốt Chặn CSGT', threshold: 280, escapeSeconds: 24, sightRange: 78, maxVehicles: 3, maxFootCops: 4, useSwat: true, useChopper: false },
+  { stars: 4, label: 'Cảnh Sát Cơ Động', threshold: 470, escapeSeconds: 34, sightRange: 92, maxVehicles: 4, maxFootCops: 5, useSwat: true, useChopper: true },
+  { stars: 5, label: 'Phong Tỏa TP.HCM', threshold: 720, escapeSeconds: 46, sightRange: 108, maxVehicles: 5, maxFootCops: 7, useSwat: true, useChopper: true },
+];
+
+export interface VehicleUpgrades {
+  engineLevel: number; // 0..3
+  nitroLevel: number;  // 0..3
+  armorLevel: number;  // 0..3
+}
+
+export interface SaigonLandmark {
+  id: string;
+  name: string;
+  x: number;
+  z: number;
+  radius: number;
+  reward: number;
+  followers: number;
+}
+
+export const SAIGON_LANDMARKS: SaigonLandmark[] = [
+  { id: 'nguyen_hue', name: 'Phố Đi Bộ Nguyễn Huệ', x: 35, z: -35, radius: 34, reward: 1500, followers: 320 },
+  { id: 'ben_thanh', name: 'Chợ Bến Thành', x: 35, z: 35, radius: 32, reward: 1500, followers: 350 },
+  { id: 'duc_ba', name: 'Nhà Thờ Đức Bà', x: -35, z: -35, radius: 32, reward: 1500, followers: 300 },
+  { id: 'buu_dien', name: 'Bưu Điện Trung Tâm', x: -35, z: 35, radius: 30, reward: 1200, followers: 260 },
+  { id: 'bitexco', name: 'Tháp Bitexco', x: 105, z: -35, radius: 30, reward: 1800, followers: 400 },
+  { id: 'bach_dang', name: 'Bến Bạch Đằng', x: 157, z: 32, radius: 24, reward: 1200, followers: 280 },
+  { id: 'landmark_81', name: 'Landmark 81 · Vinhomes', x: 342, z: 0, radius: 44, reward: 3000, followers: 650 },
+];
+
+export interface GaragePaintPreset {
+  id: string;
+  label: string;
+  hex: number;
+  swatch: string;
+}
+
+export const SAIGON_GARAGE_PAINTS: GaragePaintPreset[] = [
+  { id: 'red', label: 'Đỏ Cờ', hex: 0xda251d, swatch: '#da251d' },
+  { id: 'gold', label: 'Vàng Nắng', hex: 0xf4b91a, swatch: '#f4b91a' },
+  { id: 'taxi', label: 'Xanh Taxi', hex: 0x159c52, swatch: '#159c52' },
+  { id: 'matte', label: 'Đen Mờ', hex: 0x1f2430, swatch: '#1f2430' },
+  { id: 'pearl', label: 'Trắng Ngọc', hex: 0xf4f6f9, swatch: '#f4f6f9' },
+  { id: 'cyan', label: 'Xanh Ngọc', hex: 0x19c2b8, swatch: '#19c2b8' },
 ];
 
 export interface SavedStats {
@@ -354,6 +425,8 @@ export interface SavedStats {
   totalTakedowns: number;
   followers: number;
   robberiesCompleted: number;
+  upgrades?: VehicleUpgrades;
+  discoveredLandmarks?: string[];
 }
 
 export interface ViceTokEvent {
@@ -433,6 +506,8 @@ export interface HudSnapshot {
   headlightsOn: boolean;
   pointerLocked: boolean;
   hitmarkerActive: boolean;
+  headshotActive?: boolean;
+  reticleBloom?: number;
   lockedTarget: LockedTargetHud | null;
   cashTruckDist: number | null;
   viceTok: ViceTokEvent | null;
@@ -442,6 +517,16 @@ export interface HudSnapshot {
   savedStats: SavedStats;
   districtName: string;
   bustedProgress: number;
+  garageOpen: boolean;
+  upgrades: VehicleUpgrades;
+  discoveredCount: number;
+  totalLandmarks: number;
+  nearbyNpcPrompt: {
+    name: string;
+    isThief: boolean;
+    greetLabel: string;
+    intimidateLabel: string;
+  } | null;
 }
 
 export interface MinimapEntity {
@@ -462,7 +547,8 @@ export interface MinimapEntity {
     | 'cash_truck'
     | 'partner'
     | 'thief'
-    | 'boat';
+    | 'boat'
+    | 'roadblock';
   color?: string;
   heading?: number;
 }
@@ -478,6 +564,9 @@ export interface MinimapFrame {
   beachX: number;
   roadCoords: number[];
   islandPos?: { x: number; z: number; radius: number };
+  riverBounds?: { westX: number; eastX: number };
+  bridgeZs?: number[];
+  landmark81?: { x: number; z: number };
 }
 
 export interface TouchInputState {

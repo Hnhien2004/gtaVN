@@ -1,15 +1,26 @@
 import * as THREE from 'three';
+import { createWalkInBuilding, InteriorZone } from './interiors';
 import {
+  createBaSonBridge,
+  createBanhMiCart,
   createBeachUmbrella,
+  createBenThanhMarket,
+  createBitexcoTower,
+  createBroadleafTree,
+  createCafeTableSet,
+  createCentralPostOffice,
   createExplosiveBarrel,
-  createLifeguardTower,
-  createLoungeChair,
+  createLandmark81,
   createMuscleBeachGym,
+  createNotreDameCathedral,
   createPalmTree,
   createStreetLamp,
   createTrafficLight,
   createViceBlimp,
+  createVietnamFlag,
   createYacht,
+  FlagHandle,
+  getBridgeDeckY,
   PalmTreeHandle,
   TrafficLightRig,
 } from './models';
@@ -63,6 +74,7 @@ export interface TrafficLightNode {
 export interface BuiltCity {
   group: THREE.Group;
   colliders: BoxCollider[];
+  interiors: InteriorZone[];
   ramps: StuntRamp[];
   barrels: BarrelEntity[];
   stores: StoreSpot[];
@@ -70,6 +82,7 @@ export interface BuiltCity {
   gymPos: { x: number; z: number };
   beaconMeshes: { info: MissionBeaconInfo; group: THREE.Group; ring: THREE.Mesh }[];
   palmCrowns: PalmTreeHandle[];
+  flags: FlagHandle[];
   yachts: { mesh: THREE.Group; baseY: number; phase: number }[];
   blimp: THREE.Group;
   shoreFoam: THREE.Mesh;
@@ -78,17 +91,28 @@ export interface BuiltCity {
   garageRing: THREE.Mesh;
   accentLights: THREE.PointLight[];
   oceanMat: THREE.MeshStandardMaterial;
-  oceanUniforms: { uTime: { value: number } };
+  oceanUniforms: {
+    uTime: { value: number };
+    uSunDir: { value: THREE.Vector3 };
+    uSunColor: { value: THREE.Color };
+    uShallowColor: { value: THREE.Color };
+    uDeepColor: { value: THREE.Color };
+    uSkyTint: { value: THREE.Color };
+  };
   buildingEmissiveMats: THREE.MeshStandardMaterial[];
   neonTrimMats: THREE.MeshStandardMaterial[];
   lampBulbMats: THREE.MeshStandardMaterial[];
   roadCoords: number[];
   worldHalfSize: number;
   beachX: number;
+  riverBounds: { westX: number; eastX: number };
+  bridgeZs: number[];
+  landmark81: { x: number; z: number };
   islandPos: { x: number; z: number; radius: number };
   buoys: { mesh: THREE.Group; baseX: number; baseZ: number; phase: number }[];
   lighthouseBeam?: THREE.Object3D;
   isWater: (x: number, z: number) => boolean;
+  isOnBridge: (x: number, z: number) => boolean;
   getWaterSurfaceY: (x: number, z: number, time: number) => number;
   getDistrictName: (x: number, z: number) => string;
   getGroundHeight: (x: number, z: number) => { y: number; slopeBoost: number; onRamp: boolean };
@@ -97,34 +121,53 @@ export interface BuiltCity {
 export const ROAD_COORDS = [-140, -70, 0, 70, 140];
 export const ROAD_WIDTH = 14;
 export const WORLD_HALF = 205;
-export const BEACH_START_X = 156;
-export const WATERLINE_X = 216;
+export const BEACH_START_X = 149; // Bến Bạch Đằng embankment start
+export const RIVER_WEST_X = 166;
+export const RIVER_EAST_X = 264;
+export const WATERLINE_X = RIVER_WEST_X;
 export const OCEAN_BASE_Y = -0.58;
-export const VICE_KEYS_ISLAND = { x: 342, z: 48, radius: 26 };
+export const EAST_BANK_MAX_X = 412;
+export const BRIDGE_START_X = 146;
+export const BRIDGE_END_X = 284;
+export const BRIDGE_MAIN_Z = 0; // Cầu Ba Son
+export const BRIDGE_SOUTH_Z = 140; // Cầu Thủ Thiêm
+export const LANDMARK_81_POS = { x: 342, z: 0 };
 
 export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
   const group = new THREE.Group();
   const colliders: BoxCollider[] = [];
+  const interiors: InteriorZone[] = [];
   const ramps: StuntRamp[] = [];
   const barrels: BarrelEntity[] = [];
   const palmCrowns: PalmTreeHandle[] = [];
+  const flags: FlagHandle[] = [];
   const yachts: { mesh: THREE.Group; baseY: number; phase: number }[] = [];
   const accentLights: THREE.PointLight[] = [];
   const buildingEmissiveMats: THREE.MeshStandardMaterial[] = [];
   const neonTrimMats: THREE.MeshStandardMaterial[] = [];
   const lampBulbMats: THREE.MeshStandardMaterial[] = [];
 
-  let seed = 3052026;
+  let seed = 19752026;
   const rand = () => {
     seed = (seed * 16807) % 2147483647;
     return (seed - 1) / 2147483646;
   };
 
-  // 1. Crystal Turquoise Translucent Ocean + Sandy Seabed (GTA 6 Vice Beach feel!)
+  // Helper to plant a waving Vietnamese national flag easily
+  const addVietnamFlag = (x: number, y: number, z: number, scale = 1.0, rotY = 0, withStand = true) => {
+    const fl = createVietnamFlag(scale, textures.vietnamFlag, withStand);
+    fl.group.position.set(x, y, z);
+    fl.group.rotation.y = rotY;
+    group.add(fl.group);
+    flags.push(fl.handle);
+    return fl;
+  };
+
+  // 1. Sông Sài Gòn (Saigon River) + Soft Riverbed
   const seabed = new THREE.Mesh(
     new THREE.PlaneGeometry(1600, 1600),
     new THREE.MeshStandardMaterial({
-      color: 0x165b6e,
+      color: 0x164a58,
       roughness: 0.96,
       metalness: 0.02,
     })
@@ -133,385 +176,493 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
   seabed.position.y = -3.8;
   group.add(seabed);
 
-  // Shallow turquoise sandbar shelf hugging Vice Beach for luminous coastal gradient
-  const shallowShelf = new THREE.Mesh(
-    new THREE.PlaneGeometry(58, 520),
-    new THREE.MeshBasicMaterial({
-      color: 0x22b8c4,
-      transparent: true,
-      opacity: 0.34,
-      depthWrite: false,
-    })
-  );
-  shallowShelf.rotation.x = -Math.PI / 2;
-  shallowShelf.position.set(240, -1.65, 0);
-  group.add(shallowShelf);
-
-  const oceanUniforms = { uTime: { value: 0 } };
+  const oceanUniforms = {
+    uTime: { value: 0 },
+    uSunDir: { value: new THREE.Vector3(0.55, 0.72, -0.35).normalize() },
+    uSunColor: { value: new THREE.Color(0xfff1cc) },
+    uShallowColor: { value: new THREE.Color(0x16a6b8) },
+    uDeepColor: { value: new THREE.Color(0x09465c) },
+    uSkyTint: { value: new THREE.Color(0x88ccff) },
+  };
   const oceanMat = new THREE.MeshStandardMaterial({
-    color: 0x0e8da8,
-    roughness: 0.14,
-    metalness: 0.28,
+    color: 0x0f6e86,
+    roughness: 0.11,
+    metalness: 0.36,
     transparent: true,
-    opacity: 0.8,
+    opacity: 0.88,
+    envMapIntensity: 1.35,
   });
   oceanMat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = oceanUniforms.uTime;
+    shader.uniforms.uSunDir = oceanUniforms.uSunDir;
+    shader.uniforms.uSunColor = oceanUniforms.uSunColor;
+    shader.uniforms.uShallowColor = oceanUniforms.uShallowColor;
+    shader.uniforms.uDeepColor = oceanUniforms.uDeepColor;
+    shader.uniforms.uSkyTint = oceanUniforms.uSkyTint;
+
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\nuniform float uTime;`)
+      .replace(
+        '#include <common>',
+        `#include <common>
+         uniform float uTime;
+         varying vec3 vWorldPos;
+         varying float vWaveH;`
+      )
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
-         float wave = sin(position.x * 0.068 + uTime * 1.45) * 0.28 +
-                      cos(position.y * 0.055 + uTime * 1.15) * 0.24;
-         transformed.z += wave;`
+         // Fix wave displacement axis: oceanGeo is already rotated into XZ, so vertical waves move along Y!
+         float w1 = sin(position.x * 0.068 + uTime * 1.45) * 0.24;
+         float w2 = cos(-position.z * 0.055 + uTime * 1.15) * 0.20;
+         float w3 = sin((position.x + position.z) * 0.18 + uTime * 2.1) * 0.06;
+         float wave = w1 + w2 + w3;
+         transformed.y += wave;
+         vWaveH = wave;
+         vec4 wp = modelMatrix * vec4(transformed, 1.0);
+         vWorldPos = wp.xyz;`
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+         uniform float uTime;
+         uniform vec3 uSunDir;
+         uniform vec3 uSunColor;
+         uniform vec3 uShallowColor;
+         uniform vec3 uDeepColor;
+         uniform vec3 uSkyTint;
+         varying vec3 vWorldPos;
+         varying float vWaveH;`
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+         // Shallow-to-deep river gradient near Bến Bạch Đằng & Thủ Thiêm embankments
+         float distWest = abs(vWorldPos.x - ${RIVER_WEST_X.toFixed(1)});
+         float distEast = abs(vWorldPos.x - ${RIVER_EAST_X.toFixed(1)});
+         float shoreBand = clamp(min(distWest, distEast) / 28.0, 0.0, 1.0);
+         vec3 baseWater = mix(uShallowColor, uDeepColor, shoreBand);
+
+         // Micro ripple normal shimmer (zero extra texture fetch!)
+         float r1 = sin(vWorldPos.x * 0.42 + uTime * 2.2) * cos(vWorldPos.z * 0.36 - uTime * 1.7);
+         float r2 = cos(vWorldPos.x * 0.85 - uTime * 2.8) * sin(vWorldPos.z * 0.72 + uTime * 2.1);
+         vec3 rippleN = normalize(vec3((r1 * 0.14 + r2 * 0.09), 1.0, (r2 * 0.14 - r1 * 0.09)));
+
+         vec3 viewDir = normalize(cameraPosition - vWorldPos);
+         float fresnel = pow(max(1.0 - max(dot(rippleN, viewDir), 0.0), 0.0001), 3.2);
+         vec3 waterCol = mix(baseWater, uSkyTint, fresnel * 0.58);
+
+         // Crisp animated sun glitter track across river ripples
+         vec3 halfVec = normalize(normalize(uSunDir) + viewDir);
+         float spec = pow(max(dot(rippleN, halfVec), 0.0001), 72.0);
+         waterCol += uSunColor * spec * 1.45;
+
+         // Subtle turquoise crest & whitewater bank shimmer
+         float foam = smoothstep(0.32, 0.48, vWaveH + r1 * 0.12) * (1.0 - shoreBand * 0.7);
+         waterCol = mix(waterCol, vec3(0.88, 0.97, 1.0), foam * 0.28);
+
+         diffuseColor.rgb = waterCol;`
       );
   };
-  const oceanGeo = new THREE.PlaneGeometry(1600, 1600, 64, 64);
+  const oceanGeo = new THREE.PlaneGeometry(1600, 1600, 36, 36);
   oceanGeo.rotateX(-Math.PI / 2);
   const ocean = new THREE.Mesh(oceanGeo, oceanMat);
   ocean.position.y = OCEAN_BASE_Y;
-  ocean.receiveShadow = true;
+  ocean.receiveShadow = false;
   group.add(ocean);
 
-  // Crisp animated whitewater shoreline surf foam strip
-  const foamGeo = new THREE.PlaneGeometry(7.2, 420);
+  // Subtle river wake foam strip along Bến Bạch Đằng embankment
+  const foamGeo = new THREE.PlaneGeometry(4.2, 390);
   foamGeo.rotateX(-Math.PI / 2);
   const shoreFoam = new THREE.Mesh(
     foamGeo,
     new THREE.MeshBasicMaterial({
-      color: 0xe6fbff,
+      color: 0xdff8ff,
       transparent: true,
-      opacity: 0.58,
+      opacity: 0.45,
       depthWrite: false,
     })
   );
-  shoreFoam.position.set(217.2, -0.34, 0);
+  shoreFoam.position.set(RIVER_WEST_X + 2.2, -0.36, 0);
   group.add(shoreFoam);
 
-  // Soft drifting stylized 3D horizon clouds
+  // Soft sunlit tropical clouds drifting over Saigon
   const clouds: { mesh: THREE.Group; baseX: number; speed: number }[] = [];
   const cloudMat = new THREE.MeshBasicMaterial({
-    color: 0xeef5fc,
+    color: 0xf4f8fc,
     transparent: true,
-    opacity: 0.42,
+    opacity: 0.52,
     depthWrite: false,
   });
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < 12; i++) {
     const cg = new THREE.Group();
     const puffs = 3 + (i % 3);
     for (let p = 0; p < puffs; p++) {
-      const puff = new THREE.Mesh(new THREE.SphereGeometry(8 + (p % 2) * 4, 8, 6), cloudMat);
+      const puff = new THREE.Mesh(new THREE.SphereGeometry(8 + (p % 2) * 4.5, 8, 6), cloudMat);
       puff.scale.set(1.9, 0.46, 1.3);
       puff.position.set((p - 1) * 11, (p % 2) * 2.4, (p % 3) * 3.5);
       cg.add(puff);
     }
-    const bx = -260 + i * 72;
-    const cy = 96 + (i % 4) * 12;
-    const cz = -220 + ((i * 89) % 440);
+    const bx = -240 + i * 74;
+    const cy = 104 + (i % 4) * 14;
+    const cz = -240 + ((i * 93) % 480);
     cg.position.set(bx, cy, cz);
     group.add(cg);
-    clouds.push({ mesh: cg, baseX: bx, speed: 2.2 + (i % 3) * 0.8 });
+    clouds.push({ mesh: cg, baseX: bx, speed: 2.0 + (i % 3) * 0.7 });
   }
 
-  // Luxury yachts bobbing off Vice Beach
+  // Dinner cruise yachts & Saigon River vessels bobbing along the channel
   const yachtDefs: Array<[number, number, number, number]> = [
-    [252, -78, 0.25, 0xff4f7a],
-    [282, 12, -0.45, 0x26e8ff],
-    [258, 92, 0.15, 0xf5b942],
-    [325, -24, 0.9, 0xc084fc],
+    [214, -108, 0.05, 0xda251d],
+    [228, 72, Math.PI - 0.08, 0xfacc15],
+    [206, -48, 0.12, 0x16a34a],
   ];
   for (let i = 0; i < yachtDefs.length; i++) {
     const [yx, yz, ry, col] = yachtDefs[i];
     const ym = createYacht(col);
     ym.position.set(yx, -0.6, yz);
     ym.rotation.y = ry;
+    // Proud Vietnamese flag at stern of every Saigon River cruise yacht!
+    const yf = createVietnamFlag(0.55, textures.vietnamFlag, false);
+    yf.group.position.set(0, 4.4, 5.2);
+    ym.add(yf.group);
+    flags.push(yf.handle);
     group.add(ym);
     yachts.push({ mesh: ym, baseY: -0.6, phase: i * 1.7 });
   }
 
-  // Circling Neon Blimp high over Vice City
+  // Circling blimp high over Saigon skyline
   const blimp = createViceBlimp();
-  blimp.position.set(0, 92, 0);
+  blimp.position.set(80, 118, -30);
   group.add(blimp);
 
-  // 2. Mainland & Rich Golden Vice Beach (with bump depth)
-  const land = new THREE.Mesh(
-    new THREE.BoxGeometry(364, 1.4, 390),
-    new THREE.MeshStandardMaterial({ map: textures.grass, roughness: 0.95, metalness: 0.01 })
+  // 2. District 1 Mainland (West Bank: x=-206..166) & Bến Bạch Đằng Embankment
+  const d1Land = new THREE.Mesh(
+    new THREE.BoxGeometry(372, 1.4, 390),
+    new THREE.MeshStandardMaterial({ map: textures.grass, roughness: 0.94, metalness: 0.01 })
   );
-  land.position.set(-24, -0.7, 0);
-  land.receiveShadow = true;
-  group.add(land);
+  d1Land.position.set(-20, -0.7, 0);
+  d1Land.receiveShadow = true;
+  group.add(d1Land);
 
-  const beach = new THREE.Mesh(
-    new THREE.BoxGeometry(62, 1.25, 390),
+  // Concrete granite seawall along Sông Sài Gòn West Bank
+  const seawallMat = new THREE.MeshStandardMaterial({ color: 0xb7bcc4, roughness: 0.8 });
+  const westWall = new THREE.Mesh(new THREE.BoxGeometry(2.4, 4.4, 392), seawallMat);
+  westWall.position.set(RIVER_WEST_X - 0.8, -1.8, 0);
+  westWall.receiveShadow = true;
+  group.add(westWall);
+
+  // Bến Bạch Đằng granite promenade (x=148..166)
+  const bachDangDeck = new THREE.Mesh(
+    new THREE.BoxGeometry(18, 0.24, 386),
     new THREE.MeshStandardMaterial({
-      map: textures.sand,
-      bumpMap: textures.sandBump,
-      bumpScale: 0.09,
-      roughness: 0.95,
-      metalness: 0.01,
+      map: textures.sidewalk,
+      bumpMap: textures.sidewalkBump,
+      bumpScale: 0.04,
+      color: 0xe6e0d4,
+      roughness: 0.82,
     })
   );
-  beach.position.set(184, -0.66, 0);
-  beach.receiveShadow = true;
-  group.add(beach);
+  bachDangDeck.position.set(157, 0.08, 0);
+  bachDangDeck.receiveShadow = true;
+  group.add(bachDangDeck);
 
-  const shore = new THREE.Mesh(
-    new THREE.BoxGeometry(28, 1.4, 390),
-    new THREE.MeshStandardMaterial({
-      map: textures.sand,
-      color: 0xc29e65,
-      roughness: 0.38,
-      metalness: 0.05,
-    })
+  // Riverfront balustrade railing (InstancedMesh posts + continuous top rail), benches, shade trees & flags along Bến Bạch Đằng
+  const railPostMat = new THREE.MeshStandardMaterial({ color: 0xd0d5dc, roughness: 0.65 });
+  const bollardCoords: number[] = [];
+  for (let bz = -168; bz <= 168; bz += 12) {
+    if (Math.abs(bz - BRIDGE_MAIN_Z) < 12 || Math.abs(bz - BRIDGE_SOUTH_Z) < 12) continue;
+    bollardCoords.push(bz);
+    if (Math.abs(bz) % 36 === 0) {
+      addVietnamFlag(RIVER_WEST_X - 3.6, 0.14, bz, 1.08, 0);
+    }
+  }
+  const bollardGeo = new THREE.BoxGeometry(0.4, 1.08, 0.4);
+  const bollardInst = new THREE.InstancedMesh(bollardGeo, railPostMat, bollardCoords.length);
+  const dummy = new THREE.Object3D();
+  for (let i = 0; i < bollardCoords.length; i++) {
+    dummy.position.set(RIVER_WEST_X - 1.1, 0.66, bollardCoords[i]);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    bollardInst.setMatrixAt(i, dummy.matrix);
+  }
+  bollardInst.instanceMatrix.needsUpdate = true;
+  bollardInst.computeBoundingSphere();
+  group.add(bollardInst);
+
+  // Continuous sleek riverfront handrail segments flanking bridges
+  for (const [sz, ez] of [[-174, -14], [14, 126], [154, 174]] as Array<[number, number]>) {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.12, ez - sz), railPostMat);
+    rail.position.set(RIVER_WEST_X - 1.1, 1.2, (sz + ez) / 2);
+    group.add(rail);
+  }
+
+  // Stone benches, sidewalk coffee tables & shade trees along Bến Bạch Đằng promenade
+  const benchMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.78 });
+  for (let bz = -110; bz <= 110; bz += 28) {
+    if (Math.abs(bz - BRIDGE_MAIN_Z) < 15 || Math.abs(bz - 32) < 12) continue;
+    const bench = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.52, 2.4), benchMat);
+    bench.position.set(RIVER_WEST_X - 4.8, 0.42, bz);
+    group.add(bench);
+    if (bz % 56 === 0) {
+      const umb = createBeachUmbrella(bz > 0 ? 0xdc2626 : 0x0284c7);
+      umb.position.set(154.5, 0.2, bz + 8);
+      group.add(umb);
+      const tbl = createCafeTableSet(bz > 0 ? 0x2563eb : 0xdc2626);
+      tbl.position.set(154.5, 0.2, bz + 8);
+      group.add(tbl);
+    }
+  }
+  for (const tz of [-64, -28, 60, 96]) {
+    const shadeTree = createBroadleafTree(0.95, tz === 60 ? 0xa855f7 : undefined);
+    shadeTree.position.set(152.0, 0.14, tz);
+    group.add(shadeTree);
+  }
+  // Bạch Đằng pier waiting pavilion canopy (Waterbus station)
+  const canopyMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.6 });
+  const canopyRoof = new THREE.Mesh(new THREE.BoxGeometry(9.2, 0.28, 5.8), canopyMat);
+  canopyRoof.position.set(162, 4.1, 32);
+  group.add(canopyRoof);
+  for (const [px, pz] of [[158, 29.6], [166, 29.6], [158, 34.4], [166, 34.4]]) {
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 4.0, 6), railPostMat);
+    leg.position.set(px, 2.1, pz);
+    group.add(leg);
+  }
+  const bdCart = createBanhMiCart(0xdc2626);
+  bdCart.position.set(154.2, 0.2, 44);
+  bdCart.rotation.y = Math.PI / 2;
+  group.add(bdCart);
+
+  // Bến Bạch Đằng Signboard Arch facing Nguyễn Huệ / River
+  const bdArch = new THREE.Group();
+  bdArch.position.set(157, 0.18, 32);
+  const bdSign = new THREE.Mesh(
+    new THREE.PlaneGeometry(10.5, 2.5),
+    new THREE.MeshBasicMaterial({ map: textures.bachDangSign, side: THREE.DoubleSide })
   );
-  shore.position.set(222, -1.25, 0);
-  shore.rotation.z = -0.095;
-  shore.receiveShadow = true;
-  group.add(shore);
+  bdSign.position.set(0, 5.2, 0);
+  bdSign.rotation.y = Math.PI / 2;
+  bdArch.add(bdSign);
+  for (const lz of [-4.6, 4.6]) {
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 5.4, 8), railPostMat);
+    leg.position.set(0, 2.7, lz);
+    bdArch.add(leg);
+  }
+  group.add(bdArch);
 
-  // 2b. Vice Beach Marina Pier (with entry ramp, pilings, bollards, warm lamps & floating slips)
+  // Floating Boat Piers extending into Sông Sài Gòn for Waterbuses / Speedboats / Jet Skis
   const pierWoodMat = new THREE.MeshStandardMaterial({
     map: textures.boardwalkWood,
     bumpMap: textures.boardwalkBump,
     bumpScale: 0.05,
     roughness: 0.82,
-    metalness: 0.04,
   });
   const pilingMat = new THREE.MeshStandardMaterial({ color: 0x3b2c20, roughness: 0.9 });
-  const ropeMat = new THREE.MeshStandardMaterial({ color: 0xccb894, roughness: 0.92 });
-  const pierLampBulb = new THREE.MeshBasicMaterial({ color: 0xffdf9a });
 
-  // Ramp from beach (x=196, y=0) up to main pier deck (x=208, y=0.65)
-  const pierRamp = new THREE.Mesh(new THREE.BoxGeometry(12.2, 0.3, 12), pierWoodMat);
-  pierRamp.position.set(202, 0.25, 24);
-  pierRamp.rotation.z = 0.055;
-  pierRamp.receiveShadow = true;
-  group.add(pierRamp);
-
-  // Main pier deck (x=208..268, z=18..30, top y=0.65)
-  const pierDeck = new THREE.Mesh(new THREE.BoxGeometry(60, 0.42, 12), pierWoodMat);
-  pierDeck.position.set(238, 0.44, 24);
-  pierDeck.castShadow = true;
-  pierDeck.receiveShadow = true;
-  group.add(pierDeck);
-
-  // Low floating boat slips extending north & south near the pier end
-  for (const sz of [14.5, 33.5]) {
-    const slip = new THREE.Mesh(new THREE.BoxGeometry(16, 0.28, 7), pierWoodMat);
-    slip.position.set(252, -0.06, sz);
-    slip.receiveShadow = true;
-    group.add(slip);
-    for (const px of [246, 258]) {
-      const sp = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.28, 4.4, 8), pilingMat);
-      sp.position.set(px, -1.5, sz + (sz < 24 ? -3.1 : 3.1));
-      group.add(sp);
-    }
-  }
-
-  // Wooden pier pilings, side bollards & warm coastal lantern posts
-  const pilingGeo = new THREE.CylinderGeometry(0.32, 0.36, 5.4, 10);
-  const railPostGeo = new THREE.CylinderGeometry(0.14, 0.16, 1.3, 8);
-  for (let px = 212; px <= 266; px += 9) {
-    for (const pz of [18.7, 29.3]) {
-      const pil = new THREE.Mesh(pilingGeo, pilingMat);
-      pil.position.set(px, -2.0, pz);
-      pil.castShadow = true;
+  // Main Bạch Đằng Waterbus Pier (x=166..196, z=28..36)
+  const mainPier = new THREE.Mesh(new THREE.BoxGeometry(30, 0.36, 8), pierWoodMat);
+  mainPier.position.set(181, 0.14, 32);
+  mainPier.receiveShadow = true;
+  group.add(mainPier);
+  for (let px = 172; px <= 194; px += 10) {
+    for (const pz of [28.4, 35.6]) {
+      const pil = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.32, 4.8, 8), pilingMat);
+      pil.position.set(px, -1.9, pz);
       group.add(pil);
-
-      const post = new THREE.Mesh(railPostGeo, pilingMat);
-      post.position.set(px, 1.28, pz);
-      group.add(post);
-
-      if ((px - 212) % 18 === 0) {
-        const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 8), pierLampBulb);
-        bulb.position.set(px, 2.02, pz);
-        group.add(bulb);
-      }
-    }
-    if (px < 266) {
-      for (const pz of [18.7, 29.3]) {
-        const rope = new THREE.Mesh(new THREE.BoxGeometry(9, 0.09, 0.09), ropeMat);
-        rope.position.set(px + 4.5, 1.52, pz);
-        group.add(rope);
-      }
     }
   }
+  addVietnamFlag(195, 0.32, 28.6, 0.85, 0, false);
 
-  // Glowing coral/cyan Marina Pier arch sign
-  const archLeft = new THREE.Mesh(new THREE.BoxGeometry(0.45, 5.2, 0.45), pilingMat);
-  archLeft.position.set(209, 3.2, 18.7);
-  const archRight = new THREE.Mesh(new THREE.BoxGeometry(0.45, 5.2, 0.45), pilingMat);
-  archRight.position.set(209, 3.2, 29.3);
-  const archTop = new THREE.Mesh(
-    new THREE.BoxGeometry(0.55, 0.9, 11.4),
-    new THREE.MeshStandardMaterial({
-      color: 0x162238,
-      emissive: 0x26e8ff,
-      emissiveIntensity: 0.95,
-      roughness: 0.3,
-    })
-  );
-  archTop.position.set(209, 5.8, 24);
-  group.add(archLeft, archRight, archTop);
-
-  // North Cove Boat Dock (x=202..242, z=-82..-74)
-  const northDock = new THREE.Mesh(new THREE.BoxGeometry(40, 0.36, 7.6), pierWoodMat);
-  northDock.position.set(222, 0.14, -78);
+  // North Ba Son Boat Slip (x=166..194, z=-82..-74)
+  const northDock = new THREE.Mesh(new THREE.BoxGeometry(28, 0.36, 8), pierWoodMat);
+  northDock.position.set(180, 0.14, -78);
   northDock.receiveShadow = true;
   group.add(northDock);
-  for (let px = 212; px <= 240; px += 9) {
-    for (const pz of [-81.3, -74.7]) {
-      const pil = new THREE.Mesh(pilingGeo, pilingMat);
-      pil.position.set(px, -2.0, pz);
+  for (let px = 172; px <= 192; px += 10) {
+    for (const pz of [-81.6, -74.4]) {
+      const pil = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.32, 4.8, 8), pilingMat);
+      pil.position.set(px, -1.9, pz);
       group.add(pil);
     }
   }
+  addVietnamFlag(193, 0.32, -81.4, 0.82, 0, false);
 
-  // 2c. Offshore Tropical Sandbar Island ("Đảo Vice Keys") with palms, umbrellas & lighthouse
-  const islandGroup = new THREE.Group();
-  islandGroup.position.set(VICE_KEYS_ISLAND.x, 0, VICE_KEYS_ISLAND.z);
-  const islandLagoon = new THREE.Mesh(
-    new THREE.CylinderGeometry(VICE_KEYS_ISLAND.radius + 14, VICE_KEYS_ISLAND.radius + 18, 0.6, 28),
-    new THREE.MeshBasicMaterial({ color: 0x35d4dc, transparent: true, opacity: 0.34, depthWrite: false })
+  // 2b. Thủ Thiêm / Vinhomes Central Park East Bank (x=264..412, z=-195..195)
+  const eastLand = new THREE.Mesh(
+    new THREE.BoxGeometry(EAST_BANK_MAX_X - RIVER_EAST_X, 1.4, 390),
+    new THREE.MeshStandardMaterial({ map: textures.grass, color: 0x6ba662, roughness: 0.92 })
   );
-  islandLagoon.position.y = -1.2;
-  islandGroup.add(islandLagoon);
+  eastLand.position.set((RIVER_EAST_X + EAST_BANK_MAX_X) / 2, -0.7, 0);
+  eastLand.receiveShadow = true;
+  group.add(eastLand);
 
-  const islandBase = new THREE.Mesh(
-    new THREE.CylinderGeometry(VICE_KEYS_ISLAND.radius, VICE_KEYS_ISLAND.radius + 8, 3.8, 28),
-    new THREE.MeshStandardMaterial({
-      map: textures.sand,
-      bumpMap: textures.sandBump,
-      bumpScale: 0.08,
-      roughness: 0.94,
-    })
+  const eastWall = new THREE.Mesh(new THREE.BoxGeometry(2.4, 4.4, 392), seawallMat);
+  eastWall.position.set(RIVER_EAST_X + 0.8, -1.8, 0);
+  eastWall.receiveShadow = true;
+  group.add(eastWall);
+
+  // East bank riverside walkway with waving Vietnam flags facing District 1
+  const eastProm = new THREE.Mesh(
+    new THREE.BoxGeometry(10, 0.2, 386),
+    new THREE.MeshStandardMaterial({ map: textures.sidewalk, color: 0xe8e4da, roughness: 0.82 })
   );
-  islandBase.position.y = -1.5;
-  islandBase.receiveShadow = true;
-  islandGroup.add(islandBase);
+  eastProm.position.set(RIVER_EAST_X + 6, 0.08, 0);
+  eastProm.receiveShadow = true;
+  group.add(eastProm);
 
-  const islandGrass = new THREE.Mesh(
-    new THREE.CylinderGeometry(16, 19, 0.55, 20),
-    new THREE.MeshStandardMaterial({ map: textures.grass, roughness: 0.92 })
-  );
-  islandGrass.position.y = 0.25;
-  islandGrass.receiveShadow = true;
-  islandGroup.add(islandGrass);
-
-  // Island palms & umbrellas
-  const islandPalmCoords: Array<[number, number, number]> = [
-    [-11, -7, 9.5], [10, -10, 10.5], [-9, 10, 8.8], [11, 8, 9.8], [-2, -13, 8.4],
-  ];
-  for (const [ipx, ipz, iph] of islandPalmCoords) {
-    const ip = createPalmTree(iph, 0.24);
-    ip.group.position.set(ipx, 0.45, ipz);
-    ip.group.rotation.y = rand() * Math.PI * 2;
-    islandGroup.add(ip.group);
-    palmCrowns.push(ip);
+  for (let ez = -140; ez <= 140; ez += 35) {
+    if (Math.abs(ez - BRIDGE_MAIN_Z) < 12 || Math.abs(ez - BRIDGE_SOUTH_Z) < 12) continue;
+    addVietnamFlag(RIVER_EAST_X + 4.5, 0.14, ez, 1.05, Math.PI);
   }
-  const islandUmb1 = createBeachUmbrella(0xff4f7a);
-  islandUmb1.position.set(-16, 0.3, 4);
-  islandGroup.add(islandUmb1);
-  const islandUmb2 = createBeachUmbrella(0x26e8ff);
-  islandUmb2.position.set(-14, 0.3, -9);
-  islandGroup.add(islandUmb2);
 
-  // Coastal Lighthouse Tower on Vice Keys
-  const lhBase = new THREE.Mesh(
-    new THREE.CylinderGeometry(2.1, 3.0, 16, 14),
-    new THREE.MeshStandardMaterial({ color: 0xf4f7fb, roughness: 0.6 })
+  // East bank boulevard & Landmark 81 grand stone plaza
+  const eastRoad = new THREE.Mesh(
+    new THREE.PlaneGeometry(14, 300),
+    new THREE.MeshStandardMaterial({ map: textures.roadStraight, roughness: 0.82 })
   );
-  lhBase.position.set(4, 8.3, 1);
-  lhBase.castShadow = true;
-  islandGroup.add(lhBase);
-  for (const sy of [4.2, 9.8, 14.5]) {
-    const stripe = new THREE.Mesh(
-      new THREE.CylinderGeometry(2.1 + (16 - sy) * 0.055, 2.25 + (16 - sy) * 0.055, 2.1, 14),
-      new THREE.MeshStandardMaterial({ color: 0xe63956, roughness: 0.55 })
-    );
-    stripe.position.set(4, sy, 1);
-    islandGroup.add(stripe);
-  }
-  const lhCap = new THREE.Mesh(
-    new THREE.ConeGeometry(2.5, 2.6, 12),
-    new THREE.MeshStandardMaterial({ color: 0x1b2436, roughness: 0.4 })
-  );
-  lhCap.position.set(4, 18.2, 1);
-  islandGroup.add(lhCap);
+  eastRoad.rotation.x = -Math.PI / 2;
+  eastRoad.position.set(292, 0.04, 0);
+  eastRoad.receiveShadow = true;
+  group.add(eastRoad);
 
-  const lighthouseBeam = new THREE.Group();
-  lighthouseBeam.position.set(4, 16.6, 1);
-  const lhCore = new THREE.Mesh(
-    new THREE.SphereGeometry(1.1, 10, 10),
-    new THREE.MeshBasicMaterial({ color: 0xfff3b0 })
+  const l81Plaza = new THREE.Mesh(
+    new THREE.BoxGeometry(84, 0.18, 92),
+    new THREE.MeshStandardMaterial({ map: textures.sidewalk, color: 0xebe6dc, roughness: 0.78 })
   );
-  lighthouseBeam.add(lhCore);
-  const lhConeGeo = new THREE.ConeGeometry(6.5, 42, 12, 1, true);
-  lhConeGeo.rotateZ(Math.PI / 2);
-  lhConeGeo.translate(21, 0, 0);
-  const lhConeMat = new THREE.MeshBasicMaterial({
-    color: 0xfff0aa,
-    transparent: true,
-    opacity: 0.09,
-    side: THREE.DoubleSide,
-    depthWrite: false,
+  l81Plaza.position.set(LANDMARK_81_POS.x, 0.06, LANDMARK_81_POS.z);
+  l81Plaza.receiveShadow = true;
+  group.add(l81Plaza);
+
+  const l81Conn = new THREE.Mesh(
+    new THREE.PlaneGeometry(46, 14),
+    new THREE.MeshStandardMaterial({ map: textures.roadStraight, roughness: 0.82 })
+  );
+  l81Conn.rotation.x = -Math.PI / 2;
+  l81Conn.rotation.z = Math.PI / 2;
+  l81Conn.position.set(308, 0.05, 0);
+  group.add(l81Conn);
+
+  // Iconic Landmark 81 Tower + Vinhomes Park Trees + Monumental Flags!
+  const landmark81Mesh = createLandmark81(textures.landmark81Sign);
+  landmark81Mesh.position.set(LANDMARK_81_POS.x, 0.14, LANDMARK_81_POS.z);
+  group.add(landmark81Mesh);
+  colliders.push({
+    minX: LANDMARK_81_POS.x - 18.5,
+    maxX: LANDMARK_81_POS.x + 18.5,
+    minZ: LANDMARK_81_POS.z - 18.5,
+    maxZ: LANDMARK_81_POS.z + 18.5,
+    height: 140,
   });
-  lighthouseBeam.add(new THREE.Mesh(lhConeGeo, lhConeMat));
-  islandGroup.add(lighthouseBeam);
-  group.add(islandGroup);
 
-  // Floating Red/White Channel Buoys leading from Marina Pier to Vice Keys
+  // Grand Vietnamese Flag Plaza in front of Landmark 81
+  addVietnamFlag(LANDMARK_81_POS.x - 28, 0.14, -18, 1.55, 0);
+  addVietnamFlag(LANDMARK_81_POS.x - 28, 0.14, 18, 1.55, 0);
+  addVietnamFlag(LANDMARK_81_POS.x - 32, 0.14, 0, 1.85, 0);
+
+  // Vinhomes Central Park lush riverside palms & walkways
+  for (let pz = -135; pz <= 135; pz += 24) {
+    for (const px of [279, 316, 386]) {
+      if (px === 316 && Math.abs(pz) < 38) continue;
+      if (px === 279 && (Math.abs(pz) < 16 || Math.abs(pz - 140) < 16)) continue;
+      const palm = createPalmTree(9.2 + rand() * 4, 0.18);
+      palm.group.position.set(px + (rand() - 0.5) * 4, 0.08, pz + (rand() - 0.5) * 5);
+      palm.group.rotation.y = rand() * Math.PI * 2;
+      group.add(palm.group);
+      palmCrowns.push(palm);
+    }
+  }
+
+  // Modern East Bank supporting skyline apartment towers behind Vinhomes Park
+  const vTowers: Array<[number, number, number, number, number]> = [
+    [358, -96, 22, 22, 54],
+    [364, 98, 22, 22, 48],
+    [328, -112, 20, 20, 42],
+    [332, 114, 20, 20, 46],
+  ];
+  for (const [vx, vz, vw, vd, vh] of vTowers) {
+    const tMat = new THREE.MeshStandardMaterial({
+      map: textures.glassTower.map,
+      emissiveMap: textures.glassTower.emissiveMap,
+      emissive: 0xffffff,
+      emissiveIntensity: 0.45,
+      roughness: 0.2,
+      metalness: 0.65,
+    });
+    buildingEmissiveMats.push(tMat);
+    const tb = new THREE.Mesh(new THREE.BoxGeometry(vw, vh, vd), tMat);
+    tb.position.set(vx, vh / 2, vz);
+    tb.castShadow = true;
+    tb.receiveShadow = true;
+    group.add(tb);
+    colliders.push({ minX: vx - vw / 2, maxX: vx + vw / 2, minZ: vz - vd / 2, maxZ: vz + vd / 2, height: vh });
+  }
+
+  // 2c. Bridges Across Sông Sài Gòn: Cầu Ba Son (z=0) & Cầu Thủ Thiêm (z=140)
+  const baSonBridge = createBaSonBridge(textures.vietnamFlag, flags, {
+    isMain: true,
+    roadTex: textures.roadStraight,
+    startX: BRIDGE_START_X,
+    endX: BRIDGE_END_X,
+    maxY: 8.4,
+  });
+  baSonBridge.position.set(0, 0, BRIDGE_MAIN_Z);
+  group.add(baSonBridge);
+
+  const thuThiemBridge = createBaSonBridge(textures.vietnamFlag, flags, {
+    isMain: false,
+    roadTex: textures.roadStraight,
+    startX: BRIDGE_START_X,
+    endX: BRIDGE_END_X,
+    maxY: 6.4,
+  });
+  thuThiemBridge.position.set(0, 0, BRIDGE_SOUTH_Z);
+  group.add(thuThiemBridge);
+
+  // Subtle river channel navigation buoys
   const buoys: { mesh: THREE.Group; baseX: number; baseZ: number; phase: number }[] = [];
   const buoySpots: Array<[number, number, number]> = [
-    [262, 5, 0xff3b5c], [278, 38, 0x26e8ff], [298, 22, 0xff3b5c],
-    [306, 52, 0x26e8ff], [270, -45, 0xff3b5c], [250, -98, 0x26e8ff],
-    [260, 88, 0xff3b5c], [312, -20, 0x26e8ff],
+    [194, -40, 0xda251d], [238, -40, 0xfacc15],
+    [194, 58, 0xda251d], [238, 58, 0xfacc15],
+    [216, -138, 0xda251d], [216, 108, 0xfacc15],
   ];
   for (let i = 0; i < buoySpots.length; i++) {
     const [bx, bz, col] = buoySpots[i];
     const bg = new THREE.Group();
     const bFloat = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.65, 0.8, 0.9, 10),
+      new THREE.CylinderGeometry(0.6, 0.75, 0.85, 10),
       new THREE.MeshStandardMaterial({ color: col, roughness: 0.45 })
     );
-    const bTop = new THREE.Mesh(
-      new THREE.SphereGeometry(0.22, 8, 8),
-      new THREE.MeshBasicMaterial({ color: col === 0xff3b5c ? 0xffa3b1 : 0xa5f3fc })
-    );
-    bTop.position.y = 1.15;
     const bPole = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.08, 0.08, 0.9, 6),
+      new THREE.CylinderGeometry(0.08, 0.08, 0.85, 6),
       new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.5 })
     );
-    bPole.position.y = 0.7;
-    bg.add(bFloat, bPole, bTop);
+    bPole.position.y = 0.65;
+    bg.add(bFloat, bPole);
     bg.position.set(bx, OCEAN_BASE_Y, bz);
     group.add(bg);
     buoys.push({ mesh: bg, baseX: bx, baseZ: bz, phase: i * 0.9 });
   }
 
-  // 3. Wet-Asphalt Reflective Road Network (with bump grain & puddle roughness)
+  // 3. District 1 Asphalt Road Network
   const roadStraightNS = new THREE.MeshStandardMaterial({
     map: textures.roadStraight,
     bumpMap: textures.roadBump,
     bumpScale: 0.05,
     roughnessMap: textures.roadRoughness,
-    roughness: 0.88,
-    metalness: 0.12,
+    roughness: 0.86,
+    metalness: 0.1,
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   });
-  const roadStraightEW = roadStraightNS;
   const interMat = new THREE.MeshStandardMaterial({
     map: textures.roadIntersection,
     bumpMap: textures.roadBump,
     bumpScale: 0.05,
-    roughness: 0.72,
-    metalness: 0.12,
+    roughness: 0.74,
+    metalness: 0.1,
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
@@ -542,7 +693,7 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
         group.add(sNS);
       }
       if (i < ROAD_COORDS.length - 1) {
-        const sEW = new THREE.Mesh(segGeoEW, roadStraightEW);
+        const sEW = new THREE.Mesh(segGeoEW, roadStraightNS);
         sEW.position.set(rx + 35, 0.04, rz);
         sEW.receiveShadow = true;
         group.add(sEW);
@@ -550,54 +701,60 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
     }
   }
 
-  // Teak Wood Boardwalk Promenade along Ocean Drive with safety bollards
-  const boardwalk = new THREE.Mesh(
-    new THREE.BoxGeometry(7.5, 0.24, 300),
-    new THREE.MeshStandardMaterial({
-      map: textures.boardwalkWood,
-      bumpMap: textures.boardwalkBump,
-      bumpScale: 0.06,
-      roughness: 0.88,
-      metalness: 0.03,
-    })
-  );
-  boardwalk.position.set(152.5, 0.08, 0);
-  boardwalk.receiveShadow = true;
-  group.add(boardwalk);
-
-  const bollardMat = new THREE.MeshStandardMaterial({ color: 0x3b2a1d, roughness: 0.8 });
-  const bollardGeo = new THREE.CylinderGeometry(0.14, 0.16, 0.82, 8);
-  for (let bz = -140; bz <= 140; bz += 14) {
-    const bol = new THREE.Mesh(bollardGeo, bollardMat);
-    bol.position.set(155.8, 0.52, bz);
-    bol.castShadow = true;
-    group.add(bol);
-  }
-
-  // Subtle warm/cyan neon PointLight pools for Ocean Drive & Neon Plaza
+  // Subtle warm/gold city accent lights (2 key lights keeps night fragment shader fast)
   const poolLights: Array<[number, number, number, number]> = [
-    [140, 14, -40, 0xff5a9d],
-    [140, 14, 30, 0x26e8ff],
-    [35, 16, -35, 0xff4fa8],
-    [70, 12, 70, 0x4ade80],
+    [35, 16, -35, 0xffd27d],
+    [105, 18, -35, 0x38bdf8],
   ];
   for (const [lx, ly, lz, col] of poolLights) {
-    const pl = new THREE.PointLight(col, 36, 54, 1.6);
+    const pl = new THREE.PointLight(col, 24, 52, 1.5);
     pl.position.set(lx, ly, lz);
     group.add(pl);
     accentLights.push(pl);
   }
 
-  // 4. Sidewalks + City Blocks + Art Deco Neon Signage
+  // 4. District 1 Sidewalks, Heritage Landmarks & Urban Blocks
   const sidewalkMat = new THREE.MeshStandardMaterial({
     map: textures.sidewalk,
     bumpMap: textures.sidewalkBump,
     bumpScale: 0.04,
-    roughness: 0.9,
+    roughness: 0.88,
     metalness: 0.02,
   });
 
-  const neonPalette = [0xff4f9e, 0x26e8ff, 0xffaa44, 0xc77dff, 0x45f5b8];
+  const lampPalette = [0xfacc15, 0xff8c42, 0x38bdf8, 0x4ade80, 0xf8fafc];
+
+  // Shared District 1 building material pools (reduces draw/material state switches by ~10x!)
+  const tinRoofMats = [0x475569, 0x1e40af, 0x991b1b, 0x166534].map(
+    (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.72, metalness: 0.25 })
+  );
+  const glassRoofMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45, metalness: 0.3 });
+  const railTrimMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.65 });
+  const acMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.58 });
+  const villaRoofMat = new THREE.MeshStandardMaterial({ color: 0xa1412b, roughness: 0.85 });
+  const villaWallMat = new THREE.MeshStandardMaterial({ color: 0xf4d275, roughness: 0.8 });
+  const sharedGlassWallMat = new THREE.MeshStandardMaterial({
+    map: textures.glassTower.map,
+    emissiveMap: textures.glassTower.emissiveMap,
+    emissive: 0xffffff,
+    emissiveIntensity: 0.55,
+    roughness: 0.18,
+    metalness: 0.72,
+  });
+  buildingEmissiveMats.push(sharedGlassWallMat);
+  const sharedFacadeMats = textures.facades.map((fp) => {
+    const m = new THREE.MeshStandardMaterial({
+      map: fp.map,
+      emissiveMap: fp.emissiveMap,
+      emissive: 0xffffff,
+      emissiveIntensity: 0.55,
+      roughness: 0.74,
+      metalness: 0.08,
+    });
+    buildingEmissiveMats.push(m);
+    return m;
+  });
+  const sharedVnSignMats = textures.vnShopSigns.map((tex) => new THREE.MeshBasicMaterial({ map: tex }));
 
   for (let bx = 0; bx < 4; bx++) {
     for (let bz = 0; bz < 4; bz++) {
@@ -610,7 +767,7 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
       slab.receiveShadow = true;
       group.add(slab);
 
-      const lampColor = neonPalette[(bx + bz) % neonPalette.length];
+      const lampColor = lampPalette[(bx + bz) % lampPalette.length];
       for (const [lx, lz, rot] of [
         [cx - 24, cz - 24, 0],
         [cx + 24, cz + 24, Math.PI],
@@ -622,54 +779,190 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
         lampBulbMats.push(lamp.bulbMat);
       }
 
-      // Central Neon Plaza Fountain
+      // 1) PHỐ ĐI BỘ NGUYỄN HUỆ (bx=2, bz=1 -> cx=35, cz=-35)
       if (bx === 2 && bz === 1) {
-        const plazaPool = new THREE.Mesh(
-          new THREE.CylinderGeometry(11.5, 12.2, 0.65, 24),
-          new THREE.MeshStandardMaterial({ color: 0xe6e1d8, roughness: 0.7 })
+        const graniteSlab = new THREE.Mesh(
+          new THREE.BoxGeometry(blockSize - 1, 0.18, blockSize - 1),
+          new THREE.MeshStandardMaterial({ color: 0xe6dfd3, roughness: 0.72 })
         );
-        plazaPool.position.set(cx, 0.45, cz);
-        group.add(plazaPool);
+        graniteSlab.position.set(cx, 0.1, cz);
+        graniteSlab.receiveShadow = true;
+        group.add(graniteSlab);
 
+        // Central lotus fountain
+        const poolOuter = new THREE.Mesh(
+          new THREE.CylinderGeometry(8.5, 9.2, 0.72, 24),
+          new THREE.MeshStandardMaterial({ color: 0xe8e2d8, roughness: 0.65 })
+        );
+        poolOuter.position.set(cx, 0.48, cz);
         const waterDisk = new THREE.Mesh(
-          new THREE.CylinderGeometry(10.6, 10.6, 0.72, 24),
+          new THREE.CylinderGeometry(7.7, 7.7, 0.78, 24),
           new THREE.MeshStandardMaterial({
-            color: 0x1ee2e8,
-            emissive: 0x0b7b8f,
-            emissiveIntensity: 0.65,
-            roughness: 0.12,
-            metalness: 0.4,
+            color: 0x22d3ee,
+            emissive: 0x0e7490,
+            emissiveIntensity: 0.55,
+            roughness: 0.14,
           })
         );
-        waterDisk.position.set(cx, 0.45, cz);
-        group.add(waterDisk);
+        waterDisk.position.set(cx, 0.48, cz);
+        const lotus = new THREE.Mesh(
+          new THREE.OctahedronGeometry(2.1, 0),
+          new THREE.MeshStandardMaterial({
+            color: 0xfacc15,
+            emissive: 0xd97706,
+            emissiveIntensity: 0.5,
+            metalness: 0.6,
+            roughness: 0.25,
+          })
+        );
+        lotus.position.set(cx, 3.4, cz);
+        lotus.scale.set(1, 1.35, 1);
+        group.add(poolOuter, waterDisk, lotus);
+        colliders.push({ minX: cx - 8.5, maxX: cx + 8.5, minZ: cz - 8.5, maxZ: cz + 8.5, height: 4 });
 
-        const obeliskMat = new THREE.MeshStandardMaterial({
-          color: 0xff5a9d,
-          emissive: 0xff2d78,
-          emissiveIntensity: 1.4,
-          roughness: 0.2,
-          metalness: 0.45,
-        });
-        neonTrimMats.push(obeliskMat);
-        const spire = new THREE.Mesh(new THREE.OctahedronGeometry(2.6, 0), obeliskMat);
-        spire.position.set(cx, 5.2, cz);
-        spire.scale.set(0.85, 2.2, 0.85);
-        group.add(spire);
+        // Double proud row of waving Vietnam flags lining Phố Đi Bộ Nguyễn Huệ!
+        for (const ox of [-18, 18]) {
+          for (const oz of [-16, 0, 16]) {
+            addVietnamFlag(cx + ox, 0.18, cz + oz, 1.12, 0);
+          }
+        }
+        // Monumental Vietnam flag beside Nguyễn Huệ arch
+        const nhSign = new THREE.Mesh(
+          new THREE.PlaneGeometry(14, 3.0),
+          new THREE.MeshBasicMaterial({ map: textures.nguyenHueSign, side: THREE.DoubleSide })
+        );
+        nhSign.position.set(cx, 6.2, cz - 23.5);
+        group.add(nhSign);
+        for (const lx of [-6.8, 6.8]) {
+          const post = new THREE.Mesh(new THREE.BoxGeometry(0.45, 6.4, 0.45), railPostMat);
+          post.position.set(cx + lx, 3.2, cz - 23.5);
+          group.add(post);
+        }
 
-        colliders.push({ minX: cx - 12, maxX: cx + 12, minZ: cz - 12, maxZ: cz + 12, height: 6 });
-
-        for (let p = 0; p < 4; p++) {
-          const a = (p / 4) * Math.PI * 2 + Math.PI / 4;
-          const palm = createPalmTree(8.5, 0.2);
-          palm.group.position.set(cx + Math.cos(a) * 18, 0.14, cz + Math.sin(a) * 18);
+        // Corner palm planters, flowerbeds, benches, sidewalk café & bánh mì cart on Nguyễn Huệ!
+        for (const [px, pz] of [[-19, -20], [19, -20], [-19, 20], [19, 20]]) {
+          const palm = createPalmTree(8.8, 0.18);
+          palm.group.position.set(cx + px, 0.18, cz + pz);
           group.add(palm.group);
           palmCrowns.push(palm);
+        }
+        const flowerBedMat = new THREE.MeshStandardMaterial({ color: 0x78716c, roughness: 0.85 });
+        const flowerMat = new THREE.MeshStandardMaterial({ color: 0xfb7185, roughness: 0.8 });
+        for (const [fx, fz] of [[-13, -12], [13, -12], [-13, 12], [13, 12]]) {
+          const bed = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.55, 1.8), flowerBedMat);
+          bed.position.set(cx + fx, 0.42, cz + fz);
+          const hedge = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.45, 1.25), new THREE.MeshStandardMaterial({ color: 0x3b8c47, roughness: 0.88 }));
+          hedge.position.set(cx + fx, 0.82, cz + fz);
+          const blooms = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.18, 0.8), flowerMat);
+          blooms.position.set(cx + fx, 1.06, cz + fz);
+          group.add(bed, hedge, blooms);
+        }
+        for (const [tx, tz, scol, ucol] of [
+          [-15.5, 4, 0x2563eb, 0xdc2626],
+          [15.5, 4, 0xdc2626, 0x0284c7],
+          [-15.5, -5, 0x16a34a, 0xf59e0b],
+          [15.5, -5, 0x2563eb, 0x16a34a],
+        ] as Array<[number, number, number, number]>) {
+          const set = createCafeTableSet(scol);
+          set.position.set(cx + tx, 0.19, cz + tz);
+          const umb = createBeachUmbrella(ucol);
+          umb.position.set(cx + tx, 0.19, cz + tz);
+          group.add(set, umb);
+        }
+        const nhCart = createBanhMiCart(0xea580c);
+        nhCart.position.set(cx + 12.5, 0.19, cz + 17.5);
+        nhCart.rotation.y = Math.PI;
+        group.add(nhCart);
+        for (const bz of [-16, 16]) {
+          const bench = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.48, 0.72), benchMat);
+          bench.position.set(cx, 0.42, cz + bz);
+          group.add(bench);
         }
         continue;
       }
 
-      // Port Vice container yard
+      // 2) CHỢ BẾN THÀNH (bx=2, bz=2 -> cx=35, cz=35)
+      if (bx === 2 && bz === 2) {
+        const market = createBenThanhMarket(textures.clockDial, textures.benThanhSign);
+        market.position.set(cx, 0.14, cz - 2);
+        group.add(market);
+        // Waving Vietnam flag proudly crowning Chợ Bến Thành Clock Tower!
+        addVietnamFlag(cx, 22.4, cz + 11.5, 0.92, 0, false);
+        addVietnamFlag(cx - 21, 0.14, cz + 19, 1.0, 0);
+        addVietnamFlag(cx + 21, 0.14, cz + 19, 1.0, 0);
+        const btCart = createBanhMiCart(0xdc2626);
+        btCart.position.set(cx - 12, 0.16, cz + 19.5);
+        group.add(btCart);
+        const btCafe = createCafeTableSet(0xdc2626);
+        btCafe.position.set(cx + 12, 0.16, cz + 19.5);
+        group.add(btCafe);
+        colliders.push({ minX: cx - 18.2, maxX: cx + 18.2, minZ: cz - 16.5, maxZ: cz + 16.5, height: 18 });
+        continue;
+      }
+
+      // 3) NHÀ THỜ ĐỨC BÀ SÀI GÒN (bx=1, bz=1 -> cx=-35, cz=-35)
+      if (bx === 1 && bz === 1) {
+        const parkGrass = new THREE.Mesh(
+          new THREE.BoxGeometry(49, 0.18, 49),
+          new THREE.MeshStandardMaterial({ color: 0x4f9451, roughness: 0.92 })
+        );
+        parkGrass.position.set(cx, 0.1, cz);
+        parkGrass.receiveShadow = true;
+        group.add(parkGrass);
+        const cathedral = createNotreDameCathedral();
+        cathedral.position.set(cx, 0.18, cz - 2);
+        group.add(cathedral);
+        // White marble statue pedestal in courtyard garden facing south
+        const ped = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.8, 2.2), new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.65 }));
+        ped.position.set(cx, 1.08, cz + 17.5);
+        const statue = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.45, 2.1, 8), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 }));
+        statue.position.set(cx, 2.9, cz + 17.5);
+        group.add(ped, statue);
+        for (const [tx, tz] of [[-19, -18], [19, -18], [-19, 10], [19, 10]]) {
+          const t = createBroadleafTree(1.05, tx < 0 ? 0xa855f7 : undefined);
+          t.position.set(cx + tx, 0.18, cz + tz);
+          group.add(t);
+        }
+        addVietnamFlag(cx - 18, 0.18, cz + 18, 1.05, 0);
+        addVietnamFlag(cx + 18, 0.18, cz + 18, 1.05, 0);
+        colliders.push({ minX: cx - 8.5, maxX: cx + 8.5, minZ: cz - 17, maxZ: cz + 14.5, height: 26 });
+        continue;
+      }
+
+      // 4) BƯU ĐIỆN TRUNG TÂM SÀI GÒN (bx=1, bz=2 -> cx=-35, cz=35)
+      if (bx === 1 && bz === 2) {
+        const postOffice = createCentralPostOffice();
+        postOffice.position.set(cx, 0.14, cz);
+        postOffice.rotation.y = Math.PI; // Face north toward Nhà Thờ Đức Bà
+        group.add(postOffice);
+        for (const tx of [-19, 19]) {
+          const t = createBroadleafTree(0.95);
+          t.position.set(cx + tx, 0.14, cz - 14);
+          group.add(t);
+        }
+        const poBench = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.48, 0.72), benchMat);
+        poBench.position.set(cx - 9, 0.38, cz - 15.5);
+        const poBench2 = poBench.clone();
+        poBench2.position.x = cx + 9;
+        group.add(poBench, poBench2);
+        addVietnamFlag(cx - 16, 0.14, cz - 18, 1.0, 0);
+        addVietnamFlag(cx + 16, 0.14, cz - 18, 1.0, 0);
+        colliders.push({ minX: cx - 17.5, maxX: cx + 17.5, minZ: cz - 10, maxZ: cz + 10, height: 14 });
+        continue;
+      }
+
+      // 5) THÁP BITEXCO FINANCIAL TOWER (bx=3, bz=1 -> cx=105, cz=-35)
+      if (bx === 3 && bz === 1) {
+        const bitexco = createBitexcoTower();
+        bitexco.position.set(cx - 2, 0.14, cz);
+        group.add(bitexco);
+        addVietnamFlag(cx + 19, 0.14, cz - 16, 1.15, 0);
+        addVietnamFlag(cx + 19, 0.14, cz + 16, 1.15, 0);
+        colliders.push({ minX: cx - 17, maxX: cx + 13, minZ: cz - 12, maxZ: cz + 12, height: 78 });
+        continue;
+      }
+
+      // 6) Cảng Sài Gòn Container Yard (bx=0, bz>=2)
       if (bx === 0 && bz >= 2) {
         const contTextures = [textures.containerRed, textures.containerTeal, textures.containerAmber];
         for (let c = 0; c < 4; c++) {
@@ -695,53 +988,81 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
         continue;
       }
 
-      const isOceanDrive = bx === 3;
-      const isDowntown = (bx === 1 || bx === 2) && (bz === 1 || bz === 2);
-
-      const subSlots: Array<[number, number, number, number]> = isDowntown
-        ? [[0, 0, 32, 32]]
-        : [
-            [-11.5, -11.5, 19, 19],
-            [11.5, -11.5, 19, 19],
-            [-11.5, 11.5, 19, 19],
-            [11.5, 11.5, 19, 19],
-          ];
+      // Regular Saigon Quận 1 blocks: 4 walk-in furnished shops, French colonial villas, Vietnamese tube-houses & modern glass shophouses
+      const isRiverfront = bx === 3;
+      const isColonialZone = (bx === 1 && bz === 0) || (bx === 0 && bz === 1);
+      const isModernZone = (bx === 2 && bz === 0) || (bx === 3 && bz === 0);
+      const subSlots: Array<[number, number, number, number]> = [
+        [-11.5, -11.5, 19, 19],
+        [11.5, -11.5, 19, 19],
+        [-11.5, 11.5, 19, 19],
+        [11.5, 11.5, 19, 19],
+      ];
 
       for (let s = 0; s < subSlots.length; s++) {
         const [ox, oz, bw, bd] = subSlots[s];
         const px = cx + ox;
         const pz = cz + oz;
 
-        let h: number;
-        let facadePack: { map: THREE.CanvasTexture; emissiveMap: THREE.CanvasTexture };
-        if (isDowntown) {
-          h = 34 + rand() * 32;
-          facadePack = textures.glassTower;
-        } else if (isOceanDrive) {
-          h = 12 + rand() * 14;
-          facadePack = textures.facades[(s + bz) % textures.facades.length];
-        } else {
-          h = 10 + rand() * 20;
-          facadePack =
-            rand() > 0.35
-              ? textures.facades[Math.floor(rand() * textures.facades.length)]
-              : textures.glassTower;
+        // Place our 4 signature walk-in furnished Vietnamese buildings right along prime sidewalks!
+        let walkIn: 'cafe' | 'taphoa' | 'pho' | 'nhapho' | null = null;
+        let walkRot = 0;
+        if (bx === 3 && bz === 2 && s === 1) { walkIn = 'cafe'; walkRot = Math.PI / 2; }      // Facing Bến Bạch Đằng (+X)
+        else if (bx === 3 && bz === 2 && s === 3) { walkIn = 'taphoa'; walkRot = Math.PI / 2; } // Facing Road x=140 (+X)
+        else if (bx === 2 && bz === 0 && s === 3) { walkIn = 'pho'; walkRot = 0; }              // Facing Nguyễn Huệ (+Z)
+        else if (bx === 3 && bz === 0 && s === 3) { walkIn = 'nhapho'; walkRot = 0; }           // Facing Bitexco (+Z)
+
+        if (walkIn) {
+          const built = createWalkInBuilding(walkIn, px, pz, walkRot, textures);
+          group.add(built.group);
+          interiors.push(built.zone);
+          for (const w of built.walls) colliders.push(w);
+          // Add cozy sidewalk table in front of walk-in café & phở!
+          if (walkIn === 'cafe') {
+            const set = createCafeTableSet(0x2563eb);
+            set.position.set(px + 9.2, 0.16, pz + 3.2);
+            const umb = createBeachUmbrella(0xdc2626);
+            umb.position.set(px + 9.2, 0.16, pz + 3.2);
+            group.add(set, umb);
+          } else if (walkIn === 'pho') {
+            const set = createCafeTableSet(0xdc2626);
+            set.position.set(px - 3.6, 0.16, pz + 8.6);
+            group.add(set);
+          }
+          continue;
         }
 
-        const wallMat = new THREE.MeshStandardMaterial({
-          map: facadePack.map,
-          emissiveMap: facadePack.emissiveMap,
-          emissive: 0xffffff,
-          emissiveIntensity: 0.78,
-          roughness: facadePack === textures.glassTower ? 0.18 : 0.7,
-          metalness: facadePack === textures.glassTower ? 0.72 : 0.08,
-        });
-        buildingEmissiveMats.push(wallMat);
+        if (isColonialZone) {
+          // French colonial yellow stucco villa with terracotta hipped roof & green shutter trim
+          const vh = 10 + (s % 2) * 3.5;
+          const vBody = new THREE.Mesh(new THREE.BoxGeometry(bw - 1.5, vh, bd - 1.5), villaWallMat);
+          vBody.position.set(px, 0.14 + vh / 2, pz);
+          vBody.castShadow = true;
+          vBody.receiveShadow = true;
+          const vRoof = new THREE.Mesh(new THREE.ConeGeometry((bw - 0.5) * 0.72, 4.4, 4), villaRoofMat);
+          vRoof.rotation.y = Math.PI / 4;
+          vRoof.position.set(px, 0.14 + vh + 2.2, pz);
+          const vTrim = new THREE.Mesh(new THREE.BoxGeometry(bw - 0.9, 0.55, bd - 0.9), railTrimMat);
+          vTrim.position.set(px, 0.14 + vh, pz);
+          group.add(vBody, vRoof, vTrim);
+          colliders.push({
+            minX: px - (bw - 1.5) / 2,
+            maxX: px + (bw - 1.5) / 2,
+            minZ: pz - (bd - 1.5) / 2,
+            maxZ: pz + (bd - 1.5) / 2,
+            height: vh,
+          });
+          continue;
+        }
 
-        const roofMat = new THREE.MeshStandardMaterial({
-          color: isDowntown ? 0x1e2533 : 0x9b9286,
-          roughness: 0.9,
-        });
+        const isGlass = isRiverfront || isModernZone ? rand() > 0.3 : rand() > 0.72;
+        const h = isRiverfront ? 18 + rand() * 22 : isModernZone ? 16 + rand() * 18 : 11 + rand() * 16;
+        const wallMat = isGlass
+          ? sharedGlassWallMat
+          : sharedFacadeMats[(bx + bz + s) % sharedFacadeMats.length];
+        const roofMat = isGlass
+          ? glassRoofMat
+          : tinRoofMats[(bx + bz + s) % tinRoofMats.length];
 
         const building = new THREE.Mesh(
           new THREE.BoxGeometry(bw, h, bd),
@@ -752,54 +1073,48 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
         building.receiveShadow = true;
         group.add(building);
 
-        const crownH = isDowntown ? 5.5 : 1.4;
-        const crown = new THREE.Mesh(new THREE.BoxGeometry(bw * 0.68, crownH, bd * 0.68), roofMat);
-        crown.position.set(px, 0.14 + h + crownH / 2, pz);
-        crown.castShadow = true;
+        const crown = new THREE.Mesh(new THREE.BoxGeometry(bw * 0.64, 1.5, bd * 0.64), roofMat);
+        crown.position.set(px, 0.14 + h + 0.75, pz);
         group.add(crown);
 
-        // Rooftop AC unit detail
-        const acUnit = new THREE.Mesh(
-          new THREE.BoxGeometry(2.6, 1.4, 2.2),
-          new THREE.MeshStandardMaterial({ color: 0x4c5460, roughness: 0.72, metalness: 0.3 })
-        );
-        acUnit.position.set(px + bw * 0.2, 0.14 + h + 0.7, pz - bd * 0.18);
-        group.add(acUnit);
+        // Authentic Vietnamese tube-house details (mái tôn awning, balcony ledge, AC unit, signage)
+        if (!isGlass) {
+          const awning = new THREE.Mesh(
+            new THREE.BoxGeometry(bw * 0.88, 0.16, 2.2),
+            tinRoofMats[(bx + s) % tinRoofMats.length]
+          );
+          awning.position.set(px, 0.14 + 4.2, pz + bd / 2 + 0.95);
+          awning.rotation.x = 0.22;
+          const balc = new THREE.Mesh(new THREE.BoxGeometry(bw * 0.78, 0.28, 1.1), railTrimMat);
+          balc.position.set(px, 0.14 + 8.0, pz + bd / 2 + 0.45);
+          const ac = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.65, 0.5), acMat);
+          ac.position.set(px + bw * 0.28, 0.14 + 6.4, pz + bd / 2 + 0.28);
+          group.add(awning, balc, ac);
 
-        if (isOceanDrive || isDowntown) {
-          const neonCol = neonPalette[(bx + bz + s) % neonPalette.length];
-          const neonMat = new THREE.MeshStandardMaterial({
-            color: neonCol,
-            emissive: neonCol,
-            emissiveIntensity: 1.7,
-            roughness: 0.2,
-          });
-          neonTrimMats.push(neonMat);
-          const trim = new THREE.Mesh(new THREE.BoxGeometry(bw + 0.45, 0.58, bd + 0.45), neonMat);
-          trim.position.set(px, 0.14 + h - 0.5, pz);
-          group.add(trim);
+          if ((bx + bz + s) % 2 === 0) {
+            const vSign = new THREE.Mesh(
+              new THREE.PlaneGeometry(8.6, 2.0),
+              sharedVnSignMats[(bx * 3 + bz + s) % sharedVnSignMats.length]
+            );
+            vSign.position.set(px, 0.14 + 5.6, pz + bd / 2 + 0.14);
+            group.add(vSign);
+          }
         }
 
-        // Ground-floor awning & glowing Art Deco marquee signs on Ocean Drive hotels
-        if (isOceanDrive && (s === 1 || s === 3)) {
-          const awning = new THREE.Mesh(
-            new THREE.BoxGeometry(2.2, 0.28, bw * 0.76),
-            new THREE.MeshStandardMaterial({
-              color: (bz + s) % 2 === 0 ? 0xc23e5c : 0x1d8a8e,
-              roughness: 0.76,
-            })
+        // Riverfront neon/brand signs facing Bến Bạch Đằng
+        if (isRiverfront && (s === 1 || s === 3)) {
+          const signBoard = new THREE.Mesh(
+            new THREE.PlaneGeometry(11.0, 2.5),
+            sharedVnSignMats[(bz + s) % sharedVnSignMats.length]
           );
-          awning.position.set(px + bw / 2 + 1.0, 3.6, pz);
-          awning.rotation.z = -0.18;
-          awning.castShadow = true;
-          group.add(awning);
-
-          const signTex = textures.neonSigns[(bz + s) % 3];
-          const signMat = new THREE.MeshBasicMaterial({ map: signTex });
-          const signBoard = new THREE.Mesh(new THREE.PlaneGeometry(11.5, 2.9), signMat);
           signBoard.rotation.y = Math.PI / 2;
-          signBoard.position.set(px + bw / 2 + 0.25, 0.14 + h - 2.4, pz);
+          signBoard.position.set(px + bw / 2 + 0.25, 0.14 + 6.2, pz);
           group.add(signBoard);
+        }
+
+        // Occasional rooftop Vietnamese flag for authentic holiday/civic vibe
+        if (s === 0 && (bx + bz) % 2 === 0) {
+          addVietnamFlag(px, 0.14 + h + 1.5, pz, 0.7, 0, false);
         }
 
         colliders.push({
@@ -810,22 +1125,10 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
           height: h,
         });
       }
-
-      if (isDowntown) {
-        for (const [px, pz] of [
-          [cx - 21, cz + 21],
-          [cx + 21, cz - 21],
-        ]) {
-          const palm = createPalmTree(9 + rand() * 3, 0.15);
-          palm.group.position.set(px, 0.14, pz);
-          group.add(palm.group);
-          palmCrowns.push(palm);
-        }
-      }
     }
   }
 
-  // 5. Vice Customs Garage Beacon (Repair, Refill Nitro, Respray, Clear 1 Star!)
+  // 5. Độ Xe Sài Gòn Garage Beacon (Repair, Refill Nitro, Respray, Clear 1 Star!)
   const garagePos = { x: 70, z: 70 };
   const garageGroup = new THREE.Group();
   garageGroup.position.set(garagePos.x, 0.08, garagePos.z);
@@ -840,7 +1143,7 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
   garageGroup.add(garageRing);
 
   const gSign = new THREE.Mesh(
-    new THREE.PlaneGeometry(8.5, 2.1),
+    new THREE.PlaneGeometry(9.2, 2.3),
     new THREE.MeshBasicMaterial({ map: textures.neonSigns[3], side: THREE.DoubleSide })
   );
   gSign.position.set(0, 6.2, -5.2);
@@ -860,41 +1163,17 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
   garageGroup.add(gBeam);
   group.add(garageGroup);
 
-  // 6. Iconic Ocean Drive Beachfront Palms, Lifeguard Towers & Umbrellas
-  for (let z = -155; z <= 155; z += 22) {
-    const palm = createPalmTree(9.5 + rand() * 3.5, 0.22);
-    palm.group.position.set(158 + (rand() - 0.5) * 4, 0, z);
+  // 6. Riverside Palms along Bến Bạch Đằng & Quận 1 boulevards
+  for (let z = -155; z <= 155; z += 26) {
+    if (Math.abs(z - BRIDGE_MAIN_Z) < 12 || Math.abs(z - BRIDGE_SOUTH_Z) < 12) continue;
+    const palm = createPalmTree(9.0 + rand() * 3.2, 0.18);
+    palm.group.position.set(151.5, 0.08, z);
     palm.group.rotation.y = rand() * Math.PI * 2;
     group.add(palm.group);
     palmCrowns.push(palm);
   }
 
-  const umbrellaColors = [0xd9436c, 0x16a3aa, 0xd99b26, 0xd9613a, 0x6246cc];
-  for (let z = -130; z <= 130; z += 65) {
-    const tower = createLifeguardTower();
-    tower.position.set(184, -0.04, z);
-    group.add(tower);
-    for (let u = -1; u <= 1; u++) {
-      const col = umbrellaColors[Math.abs(Math.floor(z) + u) % umbrellaColors.length];
-      const ux = 172 + (u % 2) * 5;
-      const uz = z + u * 16 + 18;
-      const umb = createBeachUmbrella(col);
-      umb.position.set(ux, -0.04, uz);
-      group.add(umb);
-
-      const chair1 = createLoungeChair(col);
-      chair1.position.set(ux + 1.15, -0.04, uz + 1.1);
-      chair1.rotation.y = -Math.PI / 2 + 0.12;
-      group.add(chair1);
-
-      const chair2 = createLoungeChair(0xe2d8c5);
-      chair2.position.set(ux + 1.15, -0.04, uz - 1.1);
-      chair2.rotation.y = -Math.PI / 2 - 0.12;
-      group.add(chair2);
-    }
-  }
-
-  // 7. Traffic Lights & Zebra Crosswalks at Core Vice City Intersections
+  // 7. Traffic Lights & Zebra Crosswalks at Quận 1 Intersections
   const trafficLights: TrafficLightNode[] = [];
   const stripeMat = new THREE.MeshBasicMaterial({
     color: 0xe6eaf2,
@@ -916,8 +1195,6 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
 
   for (let idx = 0; idx < signalIntersections.length; idx++) {
     const [ix, iz] = signalIntersections[idx];
-
-    // White Zebra Crosswalk stripes on all 4 approaches
     for (let s = -5; s <= 5; s += 2) {
       const top = new THREE.Mesh(stripeGeoNS, stripeMat);
       top.position.set(ix + s, 0.055, iz - 8.5);
@@ -930,26 +1207,19 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
       group.add(top, bot, left, right);
     }
 
-    // 4 Corner Traffic Light Poles with Overhead Arms
     const nsA = createTrafficLight();
     nsA.group.position.set(ix - 8.7, 0.06, iz - 8.7);
     nsA.group.rotation.y = 0;
-    group.add(nsA.group);
-
     const nsB = createTrafficLight();
     nsB.group.position.set(ix + 8.7, 0.06, iz + 8.7);
     nsB.group.rotation.y = Math.PI;
-    group.add(nsB.group);
-
     const ewA = createTrafficLight();
     ewA.group.position.set(ix + 8.7, 0.06, iz - 8.7);
     ewA.group.rotation.y = -Math.PI / 2;
-    group.add(ewA.group);
-
     const ewB = createTrafficLight();
     ewB.group.position.set(ix - 8.7, 0.06, iz + 8.7);
     ewB.group.rotation.y = Math.PI / 2;
-    group.add(ewB.group);
+    group.add(nsA.group, nsB.group, ewA.group, ewB.group);
 
     trafficLights.push({
       x: ix,
@@ -961,10 +1231,11 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
     });
   }
 
-  // 7b. Muscle Beach Vice Outdoor Gym Station (right beside Ocean Drive Promenade)
-  const gymPos = { x: 166, z: -14 };
+  // Outdoor Park Workout Station near Bến Bạch Đằng
+  const gymPos = { x: 156, z: -22 };
   const gymStation = createMuscleBeachGym();
-  gymStation.position.set(gymPos.x, 0.0, gymPos.z);
+  gymStation.position.set(gymPos.x, 0.14, gymPos.z);
+  gymStation.scale.set(0.86, 0.86, 0.86);
   group.add(gymStation);
 
   // 8. Explosive Barrels
@@ -981,12 +1252,12 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
     barrels.push({ x: bx, z: bz, mesh, alive: true, respawnTimer: 0 });
   }
 
-  // 9. Mission Beacons
+  // 9. Saigon Mission Beacons
   const beaconInfos: MissionBeaconInfo[] = [
     {
       type: 'delivery',
-      title: 'Giao Hàng Bờ Biển',
-      desc: 'Lấy kiện hàng mật ở Cảng Vice rồi giao về Ocean Drive trong 70 giây.',
+      title: 'Giao Hàng Bến Bạch Đằng',
+      desc: 'Lấy kiện hàng mật ở Cảng Sài Gòn rồi giao về Bến Bạch Đằng trong 70 giây.',
       reward: 3500,
       x: 132,
       z: 35,
@@ -994,8 +1265,8 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
     },
     {
       type: 'takedown',
-      title: 'Truy Quét Băng Đảng',
-      desc: 'Hạ gục 4 tên tay sai băng đảng đang chiếm giữ Quảng Trường Neon.',
+      title: 'Truy Quét Băng Đảng Q.1',
+      desc: 'Hạ gục 4 tên tay sai băng đảng tại khu vực Phố Đi Bộ Nguyễn Huệ.',
       reward: 5000,
       x: 70,
       z: -35,
@@ -1003,8 +1274,8 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
     },
     {
       type: 'escape',
-      title: 'Phá Vòng Vây VCPD',
-      desc: 'Mức truy nã 3 sao ngay lập tức! Thoát khỏi cảnh sát trong 40 giây.',
+      title: 'Phá Vòng Vây CSGT',
+      desc: 'Mức truy nã 3 sao ngay lập tức! Thoát khỏi CSGT TP.HCM trong 40 giây.',
       reward: 6500,
       x: -70,
       z: 62,
@@ -1044,118 +1315,113 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
   });
 
   const getWaterSurfaceY = (x: number, z: number, time: number): number => {
-    const wave =
-      Math.sin(x * 0.068 + time * 1.45) * 0.28 +
-      Math.cos(-z * 0.055 + time * 1.15) * 0.24;
-    return OCEAN_BASE_Y + wave;
+    const w1 = Math.sin(x * 0.068 + time * 1.45) * 0.24;
+    const w2 = Math.cos(-z * 0.055 + time * 1.15) * 0.2;
+    const w3 = Math.sin((x + z) * 0.18 + time * 2.1) * 0.06;
+    return OCEAN_BASE_Y + w1 + w2 + w3;
   };
 
   const isOnPierOrDock = (x: number, z: number): boolean => {
-    // Main Marina Pier (x=196..268, z=18..30)
-    if (x >= 196 && x <= 268 && z >= 18 && z <= 30) return true;
-    // Floating boat slips
-    if (x >= 244 && x <= 260 && ((z >= 11 && z <= 18) || (z >= 30 && z <= 37))) return true;
-    // North Cove Boat Dock
-    if (x >= 200 && x <= 242 && z >= -82 && z <= -74) return true;
+    if (x >= 165 && x <= 197 && z >= 28 && z <= 36) return true;
+    if (x >= 165 && x <= 195 && z >= -82 && z <= -74) return true;
     return false;
   };
 
-  const isOnViceKeys = (x: number, z: number): boolean => {
-    return Math.hypot(x - VICE_KEYS_ISLAND.x, z - VICE_KEYS_ISLAND.z) <= VICE_KEYS_ISLAND.radius - 1;
+  const isOnBridge = (x: number, z: number): boolean => {
+    if (x >= BRIDGE_START_X && x <= BRIDGE_END_X) {
+      if (Math.abs(z - BRIDGE_MAIN_Z) <= 8.5) return true;
+      if (Math.abs(z - BRIDGE_SOUTH_Z) <= 7.5) return true;
+    }
+    return false;
   };
 
   const isWater = (x: number, z: number): boolean => {
     if (isOnPierOrDock(x, z)) return false;
-    if (isOnViceKeys(x, z)) return false;
-    // Mainland & dry beach rectangle
-    if (x >= -206 && x <= WATERLINE_X && z >= -195 && z <= 195) return false;
+    // Saigon River channel stays water so boats/cano cruise cleanly UNDER Cầu Ba Son!
+    if (x > RIVER_WEST_X && x < RIVER_EAST_X) return true;
+    // District 1 West Bank
+    if (x >= -206 && x <= RIVER_WEST_X && z >= -195 && z <= 195) return false;
+    // Thủ Thiêm / Vinhomes East Bank
+    if (x >= RIVER_EAST_X && x <= EAST_BANK_MAX_X && z >= -195 && z <= 195) return false;
     return true;
   };
 
   const getDistrictName = (x: number, z: number): string => {
-    if (isOnViceKeys(x, z)) return 'Đảo Vice Keys';
-    if (isOnPierOrDock(x, z) && x > 205) return 'Bến Du Thuyền Marina';
-    if (isWater(x, z)) return 'Vùng Biển Vice Coast';
-    if (x > 154) return 'Bãi Biển Vice';
-    if (x > 110) return 'Đại Lộ Ocean Drive';
-    if (Math.hypot(x - garagePos.x, z - garagePos.z) < 16) return 'Xưởng Vice Customs';
-    if (x < -70 && z > 40) return 'Cảng Công Nghiệp Vice';
-    if (x > 0 && x < 75 && z < 0 && z > -75) return 'Quảng Trường Neon';
-    if (x > -75 && x < 75 && z > -75 && z < 75) return 'Trung Tâm Downtown';
-    if (z < -70) return 'Khu Bắc Vice Heights';
-    return 'Phố Nam Vice Bay';
+    if (isOnBridge(x, z)) {
+      return Math.abs(z - BRIDGE_MAIN_Z) <= 8.5 ? 'Cầu Ba Son · Sông Sài Gòn' : 'Cầu Thủ Thiêm';
+    }
+    if (isOnPierOrDock(x, z)) return 'Bến Bạch Đằng · Bến Tàu';
+    if (isWater(x, z)) return 'Sông Sài Gòn';
+    if (x >= RIVER_EAST_X) {
+      if (Math.hypot(x - LANDMARK_81_POS.x, z - LANDMARK_81_POS.z) < 48) {
+        return 'Landmark 81 · Vinhomes';
+      }
+      return 'Khu Đô Thị Thủ Thiêm';
+    }
+    if (x > 147) return 'Bến Bạch Đằng · Quận 1';
+    if (x >= 70 && x <= 140 && z >= -70 && z <= 0) return 'Tháp Bitexco · Quận 1';
+    if (x >= 0 && x <= 70 && z >= -70 && z <= 0) return 'Phố Đi Bộ Nguyễn Huệ';
+    if (x >= 0 && x <= 70 && z >= 0 && z <= 70) return 'Chợ Bến Thành · Quận 1';
+    if (x >= -70 && x <= 0 && z >= -70 && z <= 0) return 'Nhà Thờ Đức Bà';
+    if (x >= -70 && x <= 0 && z >= 0 && z <= 70) return 'Bưu Điện Trung Tâm';
+    if (Math.hypot(x - garagePos.x, z - garagePos.z) < 16) return 'Độ Xe Sài Gòn';
+    if (x < -70 && z > 40) return 'Cảng Sài Gòn';
+    return 'Trung Tâm Quận 1 · TP.HCM';
   };
 
   const getGroundHeight = (
     x: number,
     z: number
   ): { y: number; slopeBoost: number; onRamp: boolean } => {
-    // Pier entry ramp (x=196..208, z=18..30)
-    if (x >= 196 && x <= 208 && z >= 18 && z <= 30) {
-      const t = (x - 196) / 12;
-      return { y: t * 0.65, slopeBoost: 0, onRamp: false };
-    }
-    // Main pier deck
-    if (x > 208 && x <= 268 && z >= 18 && z <= 30) {
-      return { y: 0.65, slopeBoost: 0, onRamp: false };
-    }
-    // Floating boat slips
-    if (x >= 244 && x <= 260 && ((z >= 11 && z <= 18) || (z >= 30 && z <= 37))) {
-      return { y: 0.08, slopeBoost: 0, onRamp: false };
-    }
-    // North Cove Boat Dock
-    if (x >= 200 && x <= 242 && z >= -82 && z <= -74) {
-      return { y: 0.32, slopeBoost: 0, onRamp: false };
-    }
-    // Offshore Vice Keys Island
-    const dIsland = Math.hypot(x - VICE_KEYS_ISLAND.x, z - VICE_KEYS_ISLAND.z);
-    if (dIsland <= VICE_KEYS_ISLAND.radius + 4) {
-      const t = THREE.MathUtils.clamp(1 - (dIsland - 14) / 16, 0, 1);
-      return { y: THREE.MathUtils.lerp(-1.2, 0.52, t), slopeBoost: 0, onRamp: false };
-    }
-    // Sloped sandy shore into the ocean
-    if (x > 210 && z >= -195 && z <= 195) {
-      const t = THREE.MathUtils.clamp((x - 210) / 22, 0, 1);
-      return { y: THREE.MathUtils.lerp(0.0, -3.6, t), slopeBoost: 0, onRamp: false };
-    }
-    if (x < -206 || z < -195 || z > 195) {
-      return { y: -3.6, slopeBoost: 0, onRamp: false };
-    }
-    for (const r of ramps) {
-      const dx = x - r.x;
-      const dz = z - r.z;
-      const cos = Math.cos(-r.yaw);
-      const sin = Math.sin(-r.yaw);
-      const lx = dx * cos - dz * sin;
-      const lz = dx * sin + dz * cos;
-      if (Math.abs(lx) <= r.width / 2 + 0.3 && Math.abs(lz) <= r.length / 2) {
-        const t = THREE.MathUtils.clamp((r.length / 2 - lz) / r.length, 0, 1);
-        return { y: t * r.height + 0.04, slopeBoost: r.height / r.length, onRamp: true };
+    // Elevated arched decks of Cầu Ba Son & Cầu Thủ Thiêm
+    if (x >= BRIDGE_START_X && x <= BRIDGE_END_X) {
+      if (Math.abs(z - BRIDGE_MAIN_Z) <= 8.5) {
+        return {
+          y: getBridgeDeckY(x, BRIDGE_START_X, BRIDGE_END_X, 8.4) + 0.08,
+          slopeBoost: 0,
+          onRamp: false,
+        };
+      }
+      if (Math.abs(z - BRIDGE_SOUTH_Z) <= 7.5) {
+        return {
+          y: getBridgeDeckY(x, BRIDGE_START_X, BRIDGE_END_X, 6.4) + 0.08,
+          slopeBoost: 0,
+          onRamp: false,
+        };
       }
     }
-    return { y: x > 155 ? -0.02 : 0.04, slopeBoost: 0, onRamp: false };
+    if (isOnPierOrDock(x, z)) {
+      return { y: 0.32, slopeBoost: 0, onRamp: false };
+    }
+    if (x > RIVER_WEST_X && x < RIVER_EAST_X) {
+      return { y: -3.6, slopeBoost: 0, onRamp: false };
+    }
+    if (x < -206 || x > EAST_BANK_MAX_X || z < -195 || z > 195) {
+      return { y: -3.6, slopeBoost: 0, onRamp: false };
+    }
+    return { y: 0.04, slopeBoost: 0, onRamp: false };
   };
 
-  // 3 Interactive GTA 6 Hold-Up Stores (24/7 Mini-Mart, Jewel Shop, Harbor Vault)
+  // 3 Interactive Saigon Hold-Up Stores
   const storeDefs = [
-    { id: 'ocean_mart', name: 'Ocean Drive 24/7', x: 147.5, z: -26, reward: 950, color: 0xffc83d },
-    { id: 'neon_jewel', name: 'Tiệm Kim Cương Neon', x: 24, z: -56, reward: 1500, color: 0x38e8ff },
-    { id: 'harbor_vault', name: 'Kho Tiền Cảng Vice', x: -76, z: 112, reward: 1850, color: 0xff4f88 },
+    { id: 'nguyen_hue_mart', name: 'Cửa Hàng Nguyễn Huệ', x: 64, z: -24, reward: 950, color: 0xffc83d },
+    { id: 'ben_thanh_jewel', name: 'Tiệm Vàng Bến Thành', x: 60, z: 54, reward: 1500, color: 0x38e8ff },
+    { id: 'harbor_vault', name: 'Kho Tiền Cảng Sài Gòn', x: -76, z: 112, reward: 1850, color: 0xff4f88 },
   ];
   const stores: StoreSpot[] = storeDefs.map((def) => {
     const sg = new THREE.Group();
     sg.position.set(def.x, 0.08, def.z);
-
-    // Compact neon storefront kiosk marker
     const ringGeo = new THREE.RingGeometry(2.1, 2.75, 28);
     ringGeo.rotateX(-Math.PI / 2);
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: def.color,
-      transparent: true,
-      opacity: 0.9,
-      side: THREE.DoubleSide,
-    });
-    const ring = new THREE.Mesh(ringGeo, ringMat);
+    const ring = new THREE.Mesh(
+      ringGeo,
+      new THREE.MeshBasicMaterial({
+        color: def.color,
+        transparent: true,
+        opacity: 0.9,
+        side: THREE.DoubleSide,
+      })
+    );
     ring.position.y = 0.06;
     sg.add(ring);
 
@@ -1177,22 +1443,15 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
     );
     cap.position.set(0, 3.8, 0);
     sg.add(cap);
-
     group.add(sg);
-    return {
-      id: def.id,
-      name: def.name,
-      x: def.x,
-      z: def.z,
-      reward: def.reward,
-      cooldown: 0,
-      ring,
-    };
+
+    return { id: def.id, name: def.name, x: def.x, z: def.z, reward: def.reward, cooldown: 0, ring };
   });
 
   return {
     group,
     colliders,
+    interiors,
     ramps,
     barrels,
     stores,
@@ -1200,6 +1459,7 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
     gymPos,
     beaconMeshes,
     palmCrowns,
+    flags,
     yachts,
     blimp,
     shoreFoam,
@@ -1215,10 +1475,13 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
     roadCoords: ROAD_COORDS,
     worldHalfSize: WORLD_HALF,
     beachX: BEACH_START_X,
-    islandPos: VICE_KEYS_ISLAND,
+    riverBounds: { westX: RIVER_WEST_X, eastX: RIVER_EAST_X },
+    bridgeZs: [BRIDGE_MAIN_Z, BRIDGE_SOUTH_Z],
+    landmark81: LANDMARK_81_POS,
+    islandPos: { x: LANDMARK_81_POS.x, z: LANDMARK_81_POS.z, radius: 24 },
     buoys,
-    lighthouseBeam,
     isWater,
+    isOnBridge,
     getWaterSurfaceY,
     getDistrictName,
     getGroundHeight,

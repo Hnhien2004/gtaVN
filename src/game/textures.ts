@@ -17,6 +17,16 @@ export interface ProceduralTexturePack {
   containerTeal: THREE.CanvasTexture;
   containerAmber: THREE.CanvasTexture;
   neonSigns: THREE.CanvasTexture[];
+  vietnamFlag: THREE.CanvasTexture;
+  clockDial: THREE.CanvasTexture;
+  benThanhSign: THREE.CanvasTexture;
+  nguyenHueSign: THREE.CanvasTexture;
+  bachDangSign: THREE.CanvasTexture;
+  landmark81Sign: THREE.CanvasTexture;
+  busRouteSign: THREE.CanvasTexture;
+  vnShopSigns: THREE.CanvasTexture[];
+  interiorWoodFloor: THREE.CanvasTexture;
+  interiorTileFloor: THREE.CanvasTexture;
   facades: { map: THREE.CanvasTexture; emissiveMap: THREE.CanvasTexture }[];
   glassTower: { map: THREE.CanvasTexture; emissiveMap: THREE.CanvasTexture };
   dispose: () => void;
@@ -587,11 +597,94 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
   const containerAmber = finalizeTexture(createContainerCanvas('#ad7721', '#825714'), anisotropy, true);
 
   const neonSigns = [
-    createNeonSignTexture('VICE HOTEL', '#1b0c26', '#ff5ca8', '#ff3b8d'),
-    createNeonSignTexture('OCEAN CLUB', '#0a1f2b', '#2ee8ff', '#18c2e0'),
-    createNeonSignTexture('PALM LOUNGE', '#241418', '#ffd166', '#ff9b42'),
-    createNeonSignTexture('VICE CUSTOMS', '#141c24', '#4ade80', '#22c55e'),
+    createNeonSignTexture('PHỞ SÀI GÒN', '#240f14', '#ffd166', '#ff4f6a'),
+    createNeonSignTexture('CÀ PHÊ SỮA ĐÁ', '#0d2224', '#4ade80', '#26e8ff'),
+    createNeonSignTexture('BÁNH MÌ SÀI GÒN', '#26140c', '#ffcc4d', '#ff8c42'),
+    createNeonSignTexture('ĐỘ XE SÀI GÒN', '#101f18', '#4ade80', '#22c55e'),
   ];
+
+  // Authentic crisp 3:2 Vietnamese National Flag (Cờ Đỏ Sao Vàng — #DA251D & #FFCD00)
+  const flagCanvas = document.createElement('canvas');
+  flagCanvas.width = 600;
+  flagCanvas.height = 400;
+  const fctx = flagCanvas.getContext('2d')!;
+  fctx.fillStyle = '#da251d';
+  fctx.fillRect(0, 0, 600, 400);
+  // Subtle woven silk fabric lighting sheen
+  const fGrad = fctx.createLinearGradient(0, 0, 600, 400);
+  fGrad.addColorStop(0, 'rgba(255,255,255,0.08)');
+  fGrad.addColorStop(0.5, 'rgba(0,0,0,0.03)');
+  fGrad.addColorStop(1, 'rgba(0,0,0,0.09)');
+  fctx.fillStyle = fGrad;
+  fctx.fillRect(0, 0, 600, 400);
+  // Mathematically exact centered 5-point gold star (outer radius = 0.30 * H)
+  const cxF = 300;
+  const cyF = 200;
+  const outerR = 122;
+  const innerR = outerR * (Math.sin(Math.PI / 10) / Math.sin((3 * Math.PI) / 10));
+  fctx.fillStyle = '#ffcd00';
+  fctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const rad = i % 2 === 0 ? outerR : innerR;
+    const ang = -Math.PI / 2 + (i * Math.PI) / 5;
+    const px = cxF + Math.cos(ang) * rad;
+    const py = cyF + Math.sin(ang) * rad;
+    if (i === 0) fctx.moveTo(px, py);
+    else fctx.lineTo(px, py);
+  }
+  fctx.closePath();
+  fctx.fill();
+  const vietnamFlag = new THREE.CanvasTexture(flagCanvas);
+  vietnamFlag.colorSpace = THREE.SRGBColorSpace;
+  vietnamFlag.anisotropy = anisotropy;
+  vietnamFlag.wrapS = THREE.ClampToEdgeWrapping;
+  vietnamFlag.wrapT = THREE.ClampToEdgeWrapping;
+  vietnamFlag.needsUpdate = true;
+
+  // Classic Ben Thanh Market Clock Dial
+  const cdCanvas = document.createElement('canvas');
+  cdCanvas.width = 256;
+  cdCanvas.height = 256;
+  const cd = cdCanvas.getContext('2d')!;
+  cd.fillStyle = '#f5ecd2';
+  cd.fillRect(0, 0, 256, 256);
+  cd.strokeStyle = '#33281b';
+  cd.lineWidth = 10;
+  cd.beginPath();
+  cd.arc(128, 128, 108, 0, Math.PI * 2);
+  cd.stroke();
+  cd.fillStyle = '#221a12';
+  for (let h = 0; h < 12; h++) {
+    const a = (h / 12) * Math.PI * 2 - Math.PI / 2;
+    cd.beginPath();
+    cd.arc(128 + Math.cos(a) * 86, 128 + Math.sin(a) * 86, h % 3 === 0 ? 8 : 4.5, 0, Math.PI * 2);
+    cd.fill();
+  }
+  cd.strokeStyle = '#1b140d';
+  cd.lineWidth = 10;
+  cd.lineCap = 'round';
+  cd.beginPath();
+  cd.moveTo(128, 128);
+  cd.lineTo(128, 66);
+  cd.stroke();
+  cd.lineWidth = 7;
+  cd.beginPath();
+  cd.moveTo(128, 128);
+  cd.lineTo(176, 128);
+  cd.stroke();
+  cd.fillStyle = '#da251d';
+  cd.beginPath();
+  cd.arc(128, 128, 9, 0, Math.PI * 2);
+  cd.fill();
+  const clockDial = new THREE.CanvasTexture(cdCanvas);
+  clockDial.colorSpace = THREE.SRGBColorSpace;
+  clockDial.needsUpdate = true;
+
+  const benThanhSign = createNeonSignTexture('CHỢ BẾN THÀNH', '#c9a653', '#8c1d18', '#f5e6bd');
+  const nguyenHueSign = createNeonSignTexture('PHỐ ĐI BỘ NGUYỄN HUỆ', '#da251d', '#ffcd00', '#ffaa00');
+  const bachDangSign = createNeonSignTexture('BẾN BẠCH ĐẰNG', '#0e3352', '#ffffff', '#26e8ff');
+  const landmark81Sign = createNeonSignTexture('LANDMARK 81', '#0e1d30', '#ffd26d', '#38bdf8');
+  const busRouteSign = createNeonSignTexture('01 BẾN THÀNH', '#0d2918', '#7dff9e', '#22c55e');
 
   // Richer, deeper Miami Art Deco stucco hues that never wash out in tropical daylight!
   const facades = [
@@ -603,6 +696,62 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
   ];
 
   const glassTower = createGlassTowerFacade(anisotropy);
+
+  const vnShopSigns: THREE.CanvasTexture[] = [
+    createNeonSignTexture('CÀ PHÊ SÀI GÒN', '#2c1810', '#fde68a', '#d97706'),
+    createNeonSignTexture('TẠP HÓA 24H', '#0b3b2c', '#86efac', '#16a34a'),
+    createNeonSignTexture('PHỞ BÒ BÌNH DÂN', '#6b1414', '#fef08a', '#dc2626'),
+    createNeonSignTexture('BÁNH MÌ NÓNG GIÒN', '#4a2508', '#fed7aa', '#f59e0b'),
+    createNeonSignTexture('TRÀ SỮA TRÂN CHÂU', '#3b1546', '#fbcfe8', '#ec4899'),
+    createNeonSignTexture('NHÀ THUỐC TÂY', '#0c3558', '#e0f2fe', '#38bdf8'),
+    createNeonSignTexture('CƠM TẤM SƯỜN BÌ', '#5c1f12', '#fde68a', '#ea580c'),
+    createNeonSignTexture('HỦ TIẾU NAM VANG', '#1e2f4d', '#fef9c3', '#eab308'),
+  ];
+
+  // Warm plank wood floor for Café & Modern Townhouse interiors
+  const woodCanvas = document.createElement('canvas');
+  woodCanvas.width = 256;
+  woodCanvas.height = 256;
+  const wCtx = woodCanvas.getContext('2d')!;
+  wCtx.fillStyle = '#8b5e3c';
+  wCtx.fillRect(0, 0, 256, 256);
+  for (let row = 0; row < 8; row++) {
+    const shade = ((row * 17) % 18) - 9;
+    wCtx.fillStyle = `rgb(${139 + shade},${94 + shade},${60 + shade})`;
+    wCtx.fillRect(0, row * 32 + 1, 256, 30);
+    wCtx.fillStyle = 'rgba(50,30,15,0.35)';
+    wCtx.fillRect(0, row * 32, 256, 2);
+    const seam = ((row * 73) % 180) + 32;
+    wCtx.fillRect(seam, row * 32, 2, 32);
+  }
+  const interiorWoodFloor = finalizeTexture(woodCanvas, anisotropy, true, 3, 3);
+
+  // Retro Vietnamese encaustic patterned tile floor for Phở & Tạp Hóa interiors
+  const tileCanvas = document.createElement('canvas');
+  tileCanvas.width = 256;
+  tileCanvas.height = 256;
+  const tCtx = tileCanvas.getContext('2d')!;
+  tCtx.fillStyle = '#efe7d6';
+  tCtx.fillRect(0, 0, 256, 256);
+  for (let ty = 0; ty < 4; ty++) {
+    for (let tx = 0; tx < 4; tx++) {
+      const cx = tx * 64 + 32;
+      const cy = ty * 64 + 32;
+      const alt = (tx + ty) % 2 === 0;
+      tCtx.fillStyle = alt ? '#e8dfd0' : '#cdd8d0';
+      tCtx.fillRect(tx * 64 + 2, ty * 64 + 2, 60, 60);
+      tCtx.strokeStyle = alt ? '#c99b49' : '#356b5d';
+      tCtx.lineWidth = 3;
+      tCtx.beginPath();
+      tCtx.moveTo(cx, cy - 18);
+      tCtx.lineTo(cx + 18, cy);
+      tCtx.lineTo(cx, cy + 18);
+      tCtx.lineTo(cx - 18, cy);
+      tCtx.closePath();
+      tCtx.stroke();
+    }
+  }
+  const interiorTileFloor = finalizeTexture(tileCanvas, anisotropy, true, 3, 3);
 
   const all: THREE.Texture[] = [
     roadStraight,
@@ -621,6 +770,16 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
     containerTeal,
     containerAmber,
     ...neonSigns,
+    ...vnShopSigns,
+    interiorWoodFloor,
+    interiorTileFloor,
+    vietnamFlag,
+    clockDial,
+    benThanhSign,
+    nguyenHueSign,
+    bachDangSign,
+    landmark81Sign,
+    busRouteSign,
     glassTower.map,
     glassTower.emissiveMap,
     ...facades.flatMap((f) => [f.map, f.emissiveMap]),
@@ -643,6 +802,16 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
     containerTeal,
     containerAmber,
     neonSigns,
+    vnShopSigns,
+    interiorWoodFloor,
+    interiorTileFloor,
+    vietnamFlag,
+    clockDial,
+    benThanhSign,
+    nguyenHueSign,
+    bachDangSign,
+    landmark81Sign,
+    busRouteSign,
     facades,
     glassTower,
     dispose: () => {

@@ -117,9 +117,9 @@ export interface GameSettings {
 }
 
 export const DEFAULT_SETTINGS: GameSettings = {
-  graphicsPreset: 'high',
-  renderScale: 1.0,
-  bloomEnabled: true,
+  graphicsPreset: 'medium',
+  renderScale: 0.9,
+  bloomEnabled: false,
   shadowsEnabled: true,
   fov: 62,
   fogDensity: 'normal',
