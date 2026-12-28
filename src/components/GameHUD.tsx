@@ -1,6 +1,9 @@
+import { useState } from 'react';
 import {
+  Bike,
   Camera,
   Car,
+  CloudRain,
   Crosshair,
   Flame,
   Hand,
@@ -14,6 +17,7 @@ import {
   RotateCcw,
   Settings,
   ShieldAlert,
+  Ship,
   Star,
   Store,
   Sun,
@@ -23,6 +27,7 @@ import {
   Volume2,
   VolumeX,
   Wrench,
+  X,
   Zap,
 } from 'lucide-react';
 import { formatKeyCode, GameSettings } from '../game/settings';
@@ -33,6 +38,9 @@ import {
   RADIO_STATIONS,
   TimeOfDay,
   TouchInputState,
+  VEHICLE_CATEGORIES,
+  VEHICLE_SPECS,
+  VehicleType,
   WeaponId,
   WEAPONS,
 } from '../game/types';
@@ -49,6 +57,7 @@ interface GameHUDProps {
   onToggleHeadlights: () => void;
   onReload: () => void;
   onTimeChange: (mode: TimeOfDay) => void;
+  onToggleWeather: () => void;
   onWeaponChange: (w: WeaponId) => void;
   onRestart: () => void;
   onVehicleToggle: () => void;
@@ -57,7 +66,7 @@ interface GameHUDProps {
   onTriggerChase: () => void;
   onSwitchCharacter: () => void;
   onCycleCamera: () => void;
-  onSummonVehicle: () => void;
+  onSummonVehicle: (type?: VehicleType) => void;
   onToggleFocus: () => void;
   onStartRobbery: () => void;
   onSetWeaponWheel: (open: boolean) => void;
@@ -93,6 +102,7 @@ export function GameHUD({
   onToggleHeadlights,
   onReload,
   onTimeChange,
+  onToggleWeather,
   onWeaponChange,
   onRestart,
   onVehicleToggle,
@@ -107,11 +117,14 @@ export function GameHUD({
   onSetWeaponWheel,
   onTouchChange,
 }: GameHUDProps) {
+  const [summonOpen, setSummonOpen] = useState(false);
+  const [summonCat, setSummonCat] = useState<'cars' | 'bikes' | 'boats'>('cars');
   const radioInfo = RADIO_STATIONS.find((r) => r.id === hud.radioStation) ?? RADIO_STATIONS[0];
   const weaponInfo = WEAPONS[hud.weapon];
   const charInfo = CHARACTERS[hud.character];
   const TimeIcon = hud.timeOfDay === 'sunset' ? Sunset : hud.timeOfDay === 'day' ? Sun : Moon;
   const kb = settings.keybinds;
+  const activeCat = VEHICLE_CATEGORIES.find((c) => c.id === summonCat) ?? VEHICLE_CATEGORIES[0];
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 overflow-hidden">
@@ -125,6 +138,19 @@ export function GameHUD({
         />
       )}
 
+      {/* Zero-cost GTA 6 High-Speed Edge Rush Vignette */}
+      {hud.inVehicle && hud.speedKmh > 125 && (
+        <div
+          className="pointer-events-none fixed inset-0 transition-opacity duration-150"
+          style={{
+            opacity: Math.min(0.65, (hud.speedKmh - 125) / 110),
+            background: hud.slipstreaming
+              ? 'radial-gradient(ellipse at center, rgba(0,0,0,0) 56%, rgba(56,232,255,0.22) 100%)'
+              : 'radial-gradient(ellipse at center, rgba(0,0,0,0) 58%, rgba(255,112,92,0.18) 100%)',
+          }}
+        />
+      )}
+
       {/* Pointer Lock Escape Hint */}
       {hud.phase === 'playing' && hud.pointerLocked && (
         <div className="pointer-events-none fixed left-1/2 top-16 -translate-x-1/2 rounded bg-[#100d1a]/82 px-3 py-1 text-[11px] font-medium text-white/75">
@@ -132,59 +158,144 @@ export function GameHUD({
         </div>
       )}
 
-      {/* GTA 5 Dynamic Center Reticle (tightens during ADS, blooms on fire, flashes gold/red on headshot) */}
+      {/* GTA 6 Tactical Police Helicopter Status (HP + MG/Sniper Gunners + Sniper Laser Warning) */}
+      {hud.phase === 'playing' && hud.chopperHud && (
+        <div className="pointer-events-none fixed left-1/2 top-[96px] -translate-x-1/2 flex flex-col items-center gap-1">
+          <div className="flex items-center gap-2 rounded-md border border-white/15 bg-[#100d1a]/84 px-2.5 py-1">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-white/85">
+              Trực Thăng
+            </span>
+            <div className="h-1.5 w-24 overflow-hidden rounded-full bg-white/15">
+              <div
+                className="h-full rounded-full bg-[#ff2d55] transition-[width] duration-75"
+                style={{ width: `${Math.max(0, Math.min(100, (hud.chopperHud.hp / hud.chopperHud.maxHp) * 100))}%` }}
+              />
+            </div>
+            <span
+              className={`text-[9px] font-bold uppercase tracking-wide ${
+                hud.chopperHud.leftGunnerAlive ? 'text-[#ffd24a]' : 'text-white/25 line-through'
+              }`}
+            >
+              MG
+            </span>
+            <span
+              className={`text-[9px] font-bold uppercase tracking-wide ${
+                hud.chopperHud.rightGunnerAlive ? 'text-[#ff4d6d]' : 'text-white/25 line-through'
+              }`}
+            >
+              Tỉa
+            </span>
+          </div>
+          {hud.chopperHud.sniperLocking && (
+            <div className="rounded bg-[#ff1e42]/92 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-white shadow-[0_0_12px_rgba(255,30,66,0.75)]">
+              ⚠ Súng Tỉa Đang Khóa — Né Ngay!
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Subtle GTA 6 Hit / Low-HP Edge Vignette (pure CSS radial gradient, zero backdrop-blur) */}
+      {hud.phase === 'playing' && (() => {
+        const lowHp = hud.health < 38 ? (38 - hud.health) / 38 : 0;
+        const intensity = Math.min(0.75, Math.max(hud.damageFlash ?? 0, lowHp * 0.42));
+        if (intensity <= 0.02) return null;
+        return (
+          <div
+            className="pointer-events-none fixed inset-0 z-10 transition-opacity duration-75"
+            style={{
+              opacity: intensity,
+              background:
+                'radial-gradient(ellipse at center, transparent 54%, rgba(220, 28, 56, 0.72) 100%)',
+            }}
+          />
+        );
+      })()}
+
+      {/* Authentic Rockstar GTA 5 PC Free-Aim Center Reticle (white dot → red on target, no floating yellow box!) */}
       {hud.phase === 'playing' && settings.showReticle && (() => {
-        const spreadPx = Math.round((hud.isAiming ? 6 : 9) + (hud.reticleBloom ?? 0) * 14);
-        const hmColor = hud.headshotActive ? '#ffd23f' : '#ff4f7a';
+        const hasTarget = hud.crosshairTarget && hud.crosshairTarget !== 'none';
+        const dotColor = hasTarget ? '#ff223d' : '#ffffff';
+        const spreadPx = Math.round((hud.isAiming ? 5 : 8) + (hud.reticleBloom ?? 0) * 16);
+        const hmColor = hud.headshotActive
+          ? '#ffd23f'
+          : hud.killConfirmActive
+            ? '#ff223d'
+            : '#ffffff';
+        const hmBold = !!(hud.headshotActive || hud.killConfirmActive);
         return (
           <div className="pointer-events-none fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
-            <div className="relative h-12 w-12">
+            <div className="relative h-14 w-14">
+              {/* Crisp Rockstar center dot (exact bullet impact point!) */}
               <div
-                className={`absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full transition-all duration-75 ${
-                  hud.isAiming
-                    ? hud.lockedTarget
-                      ? 'h-1.5 w-1.5 bg-[#ff3b5c] ring-1 ring-white'
-                      : 'h-1.5 w-1.5 bg-white ring-1 ring-black/60'
-                    : 'h-1 w-1 bg-white/90 ring-1 ring-black/40'
-                }`}
+                className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full transition-colors duration-75"
+                style={{
+                  width: hud.isAiming ? '5px' : '4px',
+                  height: hud.isAiming ? '5px' : '4px',
+                  backgroundColor: dotColor,
+                  boxShadow: hasTarget
+                    ? '0 0 0 1px rgba(0,0,0,0.85), 0 0 6px rgba(255,34,61,0.8)'
+                    : '0 0 0 1px rgba(0,0,0,0.85)',
+                }}
               />
-              {hud.isAiming && (
+              {/* Minimal GTA 5 Complex Reticle ticks only when aiming or blooming */}
+              {(hud.isAiming || (hud.reticleBloom ?? 0) > 0.08) && (
                 <>
                   <span
-                    className="absolute left-1/2 h-2 w-0.5 -translate-x-1/2 bg-white/90 shadow-[0_0_2px_rgba(0,0,0,0.85)] transition-[transform] duration-75"
-                    style={{ top: '50%', transform: `translate(-50%, calc(-100% - ${spreadPx}px))` }}
+                    className="absolute left-1/2 h-1.5 w-[1.5px] -translate-x-1/2 transition-[transform] duration-75"
+                    style={{
+                      top: '50%',
+                      backgroundColor: hasTarget ? 'rgba(255,34,61,0.92)' : 'rgba(255,255,255,0.88)',
+                      boxShadow: '0 0 2px rgba(0,0,0,0.9)',
+                      transform: `translate(-50%, calc(-100% - ${spreadPx}px))`,
+                    }}
                   />
                   <span
-                    className="absolute left-1/2 h-2 w-0.5 -translate-x-1/2 bg-white/90 shadow-[0_0_2px_rgba(0,0,0,0.85)] transition-[transform] duration-75"
-                    style={{ top: '50%', transform: `translate(-50%, ${spreadPx}px)` }}
+                    className="absolute left-1/2 h-1.5 w-[1.5px] -translate-x-1/2 transition-[transform] duration-75"
+                    style={{
+                      top: '50%',
+                      backgroundColor: hasTarget ? 'rgba(255,34,61,0.92)' : 'rgba(255,255,255,0.88)',
+                      boxShadow: '0 0 2px rgba(0,0,0,0.9)',
+                      transform: `translate(-50%, ${spreadPx}px)`,
+                    }}
                   />
                   <span
-                    className="absolute top-1/2 h-0.5 w-2 -translate-y-1/2 bg-white/90 shadow-[0_0_2px_rgba(0,0,0,0.85)] transition-[transform] duration-75"
-                    style={{ left: '50%', transform: `translate(calc(-100% - ${spreadPx}px), -50%)` }}
+                    className="absolute top-1/2 h-[1.5px] w-1.5 -translate-y-1/2 transition-[transform] duration-75"
+                    style={{
+                      left: '50%',
+                      backgroundColor: hasTarget ? 'rgba(255,34,61,0.92)' : 'rgba(255,255,255,0.88)',
+                      boxShadow: '0 0 2px rgba(0,0,0,0.9)',
+                      transform: `translate(calc(-100% - ${spreadPx}px), -50%)`,
+                    }}
                   />
                   <span
-                    className="absolute top-1/2 h-0.5 w-2 -translate-y-1/2 bg-white/90 shadow-[0_0_2px_rgba(0,0,0,0.85)] transition-[transform] duration-75"
-                    style={{ left: '50%', transform: `translate(${spreadPx}px, -50%)` }}
+                    className="absolute top-1/2 h-[1.5px] w-1.5 -translate-y-1/2 transition-[transform] duration-75"
+                    style={{
+                      left: '50%',
+                      backgroundColor: hasTarget ? 'rgba(255,34,61,0.92)' : 'rgba(255,255,255,0.88)',
+                      boxShadow: '0 0 2px rgba(0,0,0,0.9)',
+                      transform: `translate(${spreadPx}px, -50%)`,
+                    }}
                   />
                 </>
               )}
+              {/* GTA 5 Hitmarker X: White (hit) · Crimson (kill/destroy) · Gold (headshot/rotor crit) */}
               {hud.hitmarkerActive && (
                 <>
                   <span
-                    className="absolute left-2.5 top-2.5 h-2.5 w-0.5 rotate-[-45deg]"
-                    style={{ backgroundColor: hmColor, boxShadow: `0 0 4px ${hmColor}` }}
+                    className={`absolute left-3 top-3 ${hmBold ? 'h-3 w-[2.5px]' : 'h-2.5 w-[1.5px]'} rotate-[-45deg]`}
+                    style={{ backgroundColor: hmColor, boxShadow: `0 0 5px ${hmColor}, 0 0 1px #000` }}
                   />
                   <span
-                    className="absolute right-2.5 top-2.5 h-2.5 w-0.5 rotate-[45deg]"
-                    style={{ backgroundColor: hmColor, boxShadow: `0 0 4px ${hmColor}` }}
+                    className={`absolute right-3 top-3 ${hmBold ? 'h-3 w-[2.5px]' : 'h-2.5 w-[1.5px]'} rotate-[45deg]`}
+                    style={{ backgroundColor: hmColor, boxShadow: `0 0 5px ${hmColor}, 0 0 1px #000` }}
                   />
                   <span
-                    className="absolute bottom-2.5 left-2.5 h-2.5 w-0.5 rotate-[45deg]"
-                    style={{ backgroundColor: hmColor, boxShadow: `0 0 4px ${hmColor}` }}
+                    className={`absolute bottom-3 left-3 ${hmBold ? 'h-3 w-[2.5px]' : 'h-2.5 w-[1.5px]'} rotate-[45deg]`}
+                    style={{ backgroundColor: hmColor, boxShadow: `0 0 5px ${hmColor}, 0 0 1px #000` }}
                   />
                   <span
-                    className="absolute bottom-2.5 right-2.5 h-2.5 w-0.5 rotate-[-45deg]"
-                    style={{ backgroundColor: hmColor, boxShadow: `0 0 4px ${hmColor}` }}
+                    className={`absolute bottom-3 right-3 ${hmBold ? 'h-3 w-[2.5px]' : 'h-2.5 w-[1.5px]'} rotate-[-45deg]`}
+                    style={{ backgroundColor: hmColor, boxShadow: `0 0 5px ${hmColor}, 0 0 1px #000` }}
                   />
                 </>
               )}
@@ -197,55 +308,6 @@ export function GameHUD({
           </div>
         );
       })()}
-
-      {/* GTA 5 Lock-On Target Reticle (Right-Click Target Lock) */}
-      {hud.phase === 'playing' && hud.lockedTarget && (
-        <div
-          className="pointer-events-none fixed z-10 -translate-x-1/2 -translate-y-1/2"
-          style={{
-            left: `${hud.lockedTarget.x}px`,
-            top: `${hud.lockedTarget.y}px`,
-          }}
-        >
-          <div className="relative h-11 w-11">
-            {/* Corner brackets */}
-            <span
-              className="absolute left-0 top-0 h-2.5 w-2.5 border-l-2 border-t-2"
-              style={{ borderColor: hud.lockedTarget.isEnemy ? '#ff3b5c' : '#ffd26d' }}
-            />
-            <span
-              className="absolute right-0 top-0 h-2.5 w-2.5 border-r-2 border-t-2"
-              style={{ borderColor: hud.lockedTarget.isEnemy ? '#ff3b5c' : '#ffd26d' }}
-            />
-            <span
-              className="absolute bottom-0 left-0 h-2.5 w-2.5 border-b-2 border-l-2"
-              style={{ borderColor: hud.lockedTarget.isEnemy ? '#ff3b5c' : '#ffd26d' }}
-            />
-            <span
-              className="absolute bottom-0 right-0 h-2.5 w-2.5 border-b-2 border-r-2"
-              style={{ borderColor: hud.lockedTarget.isEnemy ? '#ff3b5c' : '#ffd26d' }}
-            />
-            <span
-              className="absolute left-1/2 top-1/2 h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full"
-              style={{ backgroundColor: hud.lockedTarget.isEnemy ? '#ff3b5c' : '#ffd26d' }}
-            />
-          </div>
-          <div className="mt-1 flex flex-col items-center gap-0.5">
-            <div className="h-1 w-12 overflow-hidden rounded bg-black/70 ring-1 ring-white/20">
-              <div
-                className="h-full transition-[width] duration-75"
-                style={{
-                  width: `${Math.round(hud.lockedTarget.hpRatio * 100)}%`,
-                  backgroundColor: hud.lockedTarget.isEnemy ? '#ff3b5c' : '#ffd26d',
-                }}
-              />
-            </div>
-            <div className="whitespace-nowrap rounded bg-[#100d1a]/88 px-1.5 py-0.5 text-[10px] font-semibold text-white/95">
-              {hud.lockedTarget.label} · {hud.lockedTarget.dist}m
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Top-Left: Lucia / Jason Dual Protagonist Switch + ViceTok Live Feed */}
       <div className="pointer-events-auto absolute left-4 top-4 flex flex-col items-start gap-2">
@@ -386,15 +448,93 @@ export function GameHUD({
             <Camera className="h-3.5 w-3.5" />
             <span className="hidden lg:inline">{CAM_LABEL[hud.cameraMode]}</span>
           </button>
-          <button
-            type="button"
-            onClick={onSummonVehicle}
-            title="Gọi siêu xe Cheetah GT (G)"
-            className="flex h-8 items-center gap-1 rounded px-2 text-xs text-[#38e8ff] hover:bg-white/10 whitespace-nowrap cursor-pointer"
-          >
-            <Car className="h-3.5 w-3.5" />
-            <span className="hidden lg:inline">Gọi Xe</span>
-          </button>
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setSummonOpen((prev) => !prev)}
+              title="Mở danh sách Gọi 19 dòng Xe & Tàu Thuyền (G)"
+              className={`flex h-8 items-center gap-1 rounded px-2 text-xs whitespace-nowrap cursor-pointer ${
+                summonOpen
+                  ? 'bg-[#38e8ff]/20 text-[#38e8ff]'
+                  : 'text-[#38e8ff] hover:bg-white/10'
+              }`}
+            >
+              <Car className="h-3.5 w-3.5" />
+              <span className="hidden lg:inline">Gọi Xe</span>
+            </button>
+            {summonOpen && (
+              <div className="absolute right-0 top-10 z-40 w-[300px] rounded-xl border border-white/20 bg-[#0d0a18]/95 p-3 shadow-2xl">
+                <div className="flex items-center justify-between border-b border-white/10 pb-2">
+                  <span className="font-display text-xs font-bold uppercase tracking-wider text-white">
+                    Gọi Xe & Tàu Thuyền (19)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSummonOpen(false)}
+                    className="rounded p-0.5 text-white/60 hover:bg-white/10 hover:text-white cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+                <div className="mt-2 grid grid-cols-3 gap-1">
+                  {VEHICLE_CATEGORIES.map((cat) => {
+                    const Icon = cat.id === 'cars' ? Car : cat.id === 'bikes' ? Bike : Ship;
+                    const active = summonCat === cat.id;
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => setSummonCat(cat.id)}
+                        className={`flex flex-col items-center gap-0.5 rounded-lg border px-1.5 py-1.5 text-[10px] font-semibold transition-colors cursor-pointer ${
+                          active
+                            ? 'border-[#38e8ff]/60 bg-[#38e8ff]/18 text-[#38e8ff]'
+                            : 'border-white/10 bg-white/5 text-white/65 hover:text-white'
+                        }`}
+                      >
+                        <Icon className="h-3.5 w-3.5" />
+                        <span>{cat.id === 'cars' ? 'Ô Tô' : cat.id === 'bikes' ? 'Xe Máy' : 'Tàu'}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="mt-2.5 max-h-[240px] space-y-1 overflow-y-auto pr-0.5">
+                  {activeCat.types.map((vt) => {
+                    const spec = VEHICLE_SPECS[vt];
+                    const swatch = `#${spec.defaultColor.toString(16).padStart(6, '0')}`;
+                    return (
+                      <button
+                        key={vt}
+                        type="button"
+                        onClick={() => {
+                          onSummonVehicle(vt);
+                          setSummonOpen(false);
+                        }}
+                        className="flex w-full items-center justify-between rounded-lg border border-white/8 bg-white/[0.04] px-2.5 py-2 text-left transition-colors hover:border-[#38e8ff]/50 hover:bg-[#38e8ff]/12 cursor-pointer"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className="h-2.5 w-2.5 shrink-0 rounded-full border border-white/30"
+                            style={{ backgroundColor: swatch }}
+                          />
+                          <span className="truncate text-xs font-semibold text-white">
+                            {spec.name}
+                          </span>
+                        </div>
+                        <span className="font-mono-num shrink-0 pl-2 text-[10px] text-white/55">
+                          {Math.round(spec.maxSpeed * 3.1)} km/h
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                {summonCat === 'boats' && (
+                  <p className="mt-2 text-center text-[10px] text-[#38e8ff]/80">
+                    Tàu thuyền sẽ neo tại Bến Bạch Đằng (Sông Sài Gòn)
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
           <button
             type="button"
             onClick={() => onTimeChange(NEXT_TIME[hud.timeOfDay])}
@@ -403,6 +543,17 @@ export function GameHUD({
           >
             <TimeIcon className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">{TIME_LABEL[hud.timeOfDay]}</span>
+          </button>
+          <button
+            type="button"
+            onClick={onToggleWeather}
+            title={hud.weather === 'rain' ? 'Tắt mưa nhiệt đới (L)' : 'Bật mưa rào nhiệt đới (L)'}
+            className={`flex h-8 items-center gap-1 rounded px-2 text-xs hover:bg-white/10 whitespace-nowrap cursor-pointer ${
+              hud.weather === 'rain' ? 'text-[#38e8ff]' : 'text-white/80 hover:text-white'
+            }`}
+          >
+            <CloudRain className="h-3.5 w-3.5" />
+            <span className="hidden lg:inline">{hud.weather === 'rain' ? 'Mưa Rào' : 'Nắng'}</span>
           </button>
           <button
             type="button"
@@ -702,6 +853,8 @@ export function GameHUD({
                 </span>
               ) : hud.isDrifting ? (
                 <span className="text-[11px] font-bold text-[#38e8ff]">DRIFT</span>
+              ) : hud.slipstreaming ? (
+                <span className="text-[11px] font-bold text-[#ffd23f]">NÚP GIÓ</span>
               ) : hud.inWatercraft ? (
                 <span className="text-[11px] font-bold text-[#26e8ff]">SÔNG</span>
               ) : null}
@@ -798,9 +951,9 @@ export function GameHUD({
             <div className="hidden rounded-lg border border-white/10 bg-[#100d1a]/78 px-3 py-2 text-[11px] text-white/75 sm:block">
               <span>Chuột Xoay</span>
               <span aria-hidden="true"> · </span>
-              <span>Phải Ngắm/Khóa</span>
+              <span>Phải Ngắm</span>
               <span aria-hidden="true"> · </span>
-              <span>Trái Đấm/Bắn</span>
+              <span>Trái Bắn/Đấm</span>
               <span aria-hidden="true"> · </span>
               <span>Lăn Đổi súng</span>
               <span aria-hidden="true"> · </span>

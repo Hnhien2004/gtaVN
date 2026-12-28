@@ -197,7 +197,8 @@ export class ViceAudioEngine {
     dt: number,
     paused: boolean,
     isBike = false,
-    focusSlow = false
+    focusSlow = false,
+    isAirboat = false
   ): void {
     if (!this.initialized || !this.ctx) return;
     const now = this.ctx.currentTime;
@@ -206,15 +207,29 @@ export class ViceAudioEngine {
     if (this.engineGain && this.engineOsc && this.engineOsc2 && this.engineFilter) {
       if (inVehicle && !paused) {
         const clamped = Math.max(0, Math.min(1.3, speedNorm));
-        const baseFreq = (isBike ? 82 + clamped * 168 : 48 + clamped * 118) + (nitroActive ? 32 : 0);
+        const baseFreq =
+          (isAirboat
+            ? 38 + clamped * 92
+            : isBike
+              ? 82 + clamped * 168
+              : 48 + clamped * 118) + (nitroActive ? 32 : 0);
         this.engineOsc.frequency.setTargetAtTime(baseFreq * pitchScale, now, 0.05);
-        this.engineOsc2.frequency.setTargetAtTime(baseFreq * (isBike ? 1.5 : 1.98) * pitchScale, now, 0.05);
+        this.engineOsc2.frequency.setTargetAtTime(
+          baseFreq * (isAirboat ? 2.45 : isBike ? 1.5 : 1.98) * pitchScale,
+          now,
+          0.05
+        );
         this.engineFilter.frequency.setTargetAtTime(
-          (220 + clamped * 560 + (nitroActive ? 420 : 0)) * (focusSlow ? 0.55 : 1),
+          (220 + clamped * 560 + (nitroActive ? 420 : 0) + (isAirboat ? 260 : 0)) *
+            (focusSlow ? 0.55 : 1),
           now,
           0.06
         );
-        this.engineGain.gain.setTargetAtTime(0.08 + clamped * 0.11 + (nitroActive ? 0.05 : 0), now, 0.06);
+        this.engineGain.gain.setTargetAtTime(
+          (isAirboat ? 0.11 : 0.08) + clamped * 0.11 + (nitroActive ? 0.05 : 0),
+          now,
+          0.06
+        );
       } else {
         this.engineGain.gain.setTargetAtTime(0, now, 0.08);
       }
@@ -386,59 +401,139 @@ export class ViceAudioEngine {
     src.stop(now + 0.48);
   }
 
-  public playExplosion(): void {
+  public playExplosion(distanceScale = 1): void {
     if (!this.ctx || !this.sfxGain || !this.noiseBuffer || this.muted) return;
     const now = this.ctx.currentTime;
+    const att = Math.max(0.18, Math.min(1.0, distanceScale));
 
+    // Wide mid-low blast roar
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
     const filter = this.ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(920, now);
-    filter.frequency.exponentialRampToValueAtTime(100, now + 0.8);
+    filter.frequency.setValueAtTime(1400 * (0.65 + att * 0.35), now);
+    filter.frequency.exponentialRampToValueAtTime(85, now + 0.95);
 
     const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(0.75, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.95);
+    gain.gain.setValueAtTime(0.8 * att, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 1.15);
 
     src.connect(filter);
     filter.connect(gain);
     gain.connect(this.sfxGain);
     src.start(now);
-    src.stop(now + 1.0);
+    src.stop(now + 1.2);
 
+    // Punchy chest sub-bass shockwave
     const sub = this.ctx.createOscillator();
     sub.type = 'sine';
-    sub.frequency.setValueAtTime(125, now);
-    sub.frequency.exponentialRampToValueAtTime(26, now + 0.55);
+    sub.frequency.setValueAtTime(138, now);
+    sub.frequency.exponentialRampToValueAtTime(24, now + 0.62);
     const subGain = this.ctx.createGain();
-    subGain.gain.setValueAtTime(0.68, now);
-    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.6);
+    subGain.gain.setValueAtTime(0.75 * att, now);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.68);
     sub.connect(subGain);
     subGain.connect(this.sfxGain);
     sub.start(now);
-    sub.stop(now + 0.65);
+    sub.stop(now + 0.72);
+
+    // Sharp metallic crack transient
+    const crack = this.ctx.createBufferSource();
+    crack.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 1850;
+    bp.Q.value = 1.4;
+    const cGain = this.ctx.createGain();
+    cGain.gain.setValueAtTime(0.32 * att, now);
+    cGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    crack.connect(bp);
+    bp.connect(cGain);
+    cGain.connect(this.sfxGain);
+    crack.start(now);
+    crack.stop(now + 0.16);
+  }
+
+  public playThunder(intensity = 0.85): void {
+    if (!this.ctx || !this.sfxGain || !this.noiseBuffer || this.muted) return;
+    const now = this.ctx.currentTime;
+    const vol = Math.min(0.6, Math.max(0.15, intensity * 0.48));
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(420, now);
+    lp.frequency.exponentialRampToValueAtTime(120, now + 1.8);
+    lp.frequency.exponentialRampToValueAtTime(65, now + 3.1);
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(vol, now + 0.12);
+    g.gain.exponentialRampToValueAtTime(vol * 0.42, now + 0.9);
+    g.gain.linearRampToValueAtTime(vol * 0.65, now + 1.25);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 3.2);
+
+    src.connect(lp);
+    lp.connect(g);
+    g.connect(this.sfxGain);
+    src.start(now);
+    src.stop(now + 3.3);
+  }
+
+  public playShellClink(): void {
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(3400 + Math.random() * 900, now);
+    osc.frequency.exponentialRampToValueAtTime(1900, now + 0.04);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.032, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+    osc.connect(g);
+    g.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.05);
   }
 
   public playCrash(intensity = 0.6): void {
     if (!this.ctx || !this.sfxGain || !this.noiseBuffer || this.muted) return;
     const now = this.ctx.currentTime;
-    const vol = Math.min(0.45, Math.max(0.08, intensity * 0.35));
+    const vol = Math.min(0.52, Math.max(0.1, intensity * 0.4));
 
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
     const filter = this.ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.value = 420;
+    filter.frequency.value = 540 + intensity * 480;
     const gain = this.ctx.createGain();
     gain.gain.setValueAtTime(vol, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
 
     src.connect(filter);
     filter.connect(gain);
     gain.connect(this.sfxGain);
     src.start(now);
-    src.stop(now + 0.18);
+    src.stop(now + 0.25);
+
+    // Metallic crunch body clang
+    const clang = this.ctx.createOscillator();
+    clang.type = 'sawtooth';
+    clang.frequency.setValueAtTime(180 + Math.random() * 90, now);
+    clang.frequency.exponentialRampToValueAtTime(58, now + 0.14);
+    const cFilter = this.ctx.createBiquadFilter();
+    cFilter.type = 'bandpass';
+    cFilter.frequency.value = 620;
+    cFilter.Q.value = 2.6;
+    const cGain = this.ctx.createGain();
+    cGain.gain.setValueAtTime(vol * 0.48, now);
+    cGain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+    clang.connect(cFilter);
+    cFilter.connect(cGain);
+    cGain.connect(this.sfxGain);
+    clang.start(now);
+    clang.stop(now + 0.16);
   }
 
   public playHorn(): void {
@@ -508,6 +603,131 @@ export class ViceAudioEngine {
     gain.connect(this.sfxGain);
     osc.start(now);
     osc.stop(now + 0.26);
+  }
+
+  public playDoorOpen(): void {
+    if (!this.ctx || !this.sfxGain || !this.noiseBuffer || this.muted) return;
+    const now = this.ctx.currentTime;
+    // Metallic latch click
+    const latch = this.ctx.createOscillator();
+    latch.type = 'triangle';
+    latch.frequency.setValueAtTime(980, now);
+    latch.frequency.exponentialRampToValueAtTime(340, now + 0.045);
+    const lGain = this.ctx.createGain();
+    lGain.gain.setValueAtTime(0.18, now);
+    lGain.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
+    latch.connect(lGain);
+    lGain.connect(this.sfxGain);
+    latch.start(now);
+    latch.stop(now + 0.055);
+    // Light hinge swing whoosh
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(420, now + 0.02);
+    bp.frequency.exponentialRampToValueAtTime(760, now + 0.16);
+    bp.Q.value = 1.8;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now + 0.02);
+    g.gain.linearRampToValueAtTime(0.09, now + 0.05);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(this.sfxGain);
+    src.start(now + 0.02);
+    src.stop(now + 0.2);
+  }
+
+  public playDoorSlam(): void {
+    if (!this.ctx || !this.sfxGain || !this.noiseBuffer || this.muted) return;
+    const now = this.ctx.currentTime;
+    // Deep heavy car-door body thump
+    const thud = this.ctx.createOscillator();
+    thud.type = 'sine';
+    thud.frequency.setValueAtTime(148, now);
+    thud.frequency.exponentialRampToValueAtTime(38, now + 0.14);
+    const tGain = this.ctx.createGain();
+    tGain.gain.setValueAtTime(0.42, now);
+    tGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    thud.connect(tGain);
+    tGain.connect(this.sfxGain);
+    thud.start(now);
+    thud.stop(now + 0.17);
+    // Crisp door-seal clack transient
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(880, now);
+    lp.frequency.exponentialRampToValueAtTime(190, now + 0.11);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.24, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    src.connect(lp);
+    lp.connect(g);
+    g.connect(this.sfxGain);
+    src.start(now);
+    src.stop(now + 0.13);
+  }
+
+  public playEngineStart(): void {
+    if (!this.ctx || !this.sfxGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    // Short starter crank + rev catch
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(64, now);
+    osc.frequency.linearRampToValueAtTime(155, now + 0.16);
+    osc.frequency.exponentialRampToValueAtTime(68, now + 0.42);
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(380, now);
+    lp.frequency.linearRampToValueAtTime(920, now + 0.16);
+    lp.frequency.exponentialRampToValueAtTime(280, now + 0.44);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.18, now + 0.05);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+    osc.connect(lp);
+    lp.connect(g);
+    g.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.46);
+  }
+
+  public playCarjackScuffle(): void {
+    if (!this.ctx || !this.sfxGain || !this.noiseBuffer || this.muted) return;
+    const now = this.ctx.currentTime;
+    // Grappling fabric swoosh
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(740, now);
+    bp.frequency.exponentialRampToValueAtTime(240, now + 0.18);
+    bp.Q.value = 1.4;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.24, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(this.sfxGain);
+    src.start(now);
+    src.stop(now + 0.21);
+    // Heavy body impact hitting asphalt slightly delayed
+    const thump = this.ctx.createOscillator();
+    thump.type = 'sine';
+    thump.frequency.setValueAtTime(125, now + 0.22);
+    thump.frequency.exponentialRampToValueAtTime(36, now + 0.36);
+    const tGain = this.ctx.createGain();
+    tGain.gain.setValueAtTime(0.001, now + 0.22);
+    tGain.gain.linearRampToValueAtTime(0.32, now + 0.24);
+    tGain.gain.exponentialRampToValueAtTime(0.001, now + 0.39);
+    thump.connect(tGain);
+    tGain.connect(this.sfxGain);
+    thump.start(now + 0.22);
+    thump.stop(now + 0.4);
   }
 
   private startRadioScheduler(): void {

@@ -24,7 +24,7 @@ import {
   PalmTreeHandle,
   TrafficLightRig,
 } from './models';
-import { ProceduralTexturePack } from './textures';
+import { createNeonPoolTexture, ProceduralTexturePack } from './textures';
 import { MissionBeaconInfo } from './types';
 
 export interface BoxCollider {
@@ -33,6 +33,16 @@ export interface BoxCollider {
   minZ: number;
   maxZ: number;
   height: number;
+  isProp?: boolean;
+  layer?: 'all' | 'bridge' | 'river';
+}
+
+export interface CylinderCollider {
+  x: number;
+  z: number;
+  radius: number;
+  height: number;
+  layer?: 'all' | 'bridge' | 'river';
 }
 
 export interface StuntRamp {
@@ -74,6 +84,7 @@ export interface TrafficLightNode {
 export interface BuiltCity {
   group: THREE.Group;
   colliders: BoxCollider[];
+  propColliders: CylinderCollider[];
   interiors: InteriorZone[];
   ramps: StuntRamp[];
   barrels: BarrelEntity[];
@@ -102,6 +113,8 @@ export interface BuiltCity {
   buildingEmissiveMats: THREE.MeshStandardMaterial[];
   neonTrimMats: THREE.MeshStandardMaterial[];
   lampBulbMats: THREE.MeshStandardMaterial[];
+  roadMats: THREE.MeshStandardMaterial[];
+  neonPoolMats: THREE.MeshBasicMaterial[];
   roadCoords: number[];
   worldHalfSize: number;
   beachX: number;
@@ -136,6 +149,7 @@ export const LANDMARK_81_POS = { x: 342, z: 0 };
 export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
   const group = new THREE.Group();
   const colliders: BoxCollider[] = [];
+  const propColliders: CylinderCollider[] = [];
   const interiors: InteriorZone[] = [];
   const ramps: StuntRamp[] = [];
   const barrels: BarrelEntity[] = [];
@@ -146,6 +160,36 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
   const buildingEmissiveMats: THREE.MeshStandardMaterial[] = [];
   const neonTrimMats: THREE.MeshStandardMaterial[] = [];
   const lampBulbMats: THREE.MeshStandardMaterial[] = [];
+  const roadMats: THREE.MeshStandardMaterial[] = [];
+  const neonPoolMats: THREE.MeshBasicMaterial[] = [];
+
+  const addPole = (
+    x: number,
+    z: number,
+    radius: number,
+    height = 6.0,
+    layer: 'all' | 'bridge' | 'river' = 'all'
+  ) => {
+    propColliders.push({ x, z, radius, height, layer });
+  };
+  const addBoxProp = (
+    cx: number,
+    cz: number,
+    w: number,
+    d: number,
+    height = 1.2,
+    layer: 'all' | 'bridge' | 'river' = 'all'
+  ) => {
+    colliders.push({
+      minX: cx - w / 2,
+      maxX: cx + w / 2,
+      minZ: cz - d / 2,
+      maxZ: cz + d / 2,
+      height,
+      isProp: true,
+      layer,
+    });
+  };
 
   let seed = 19752026;
   const rand = () => {
@@ -160,6 +204,9 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
     fl.group.rotation.y = rotY;
     group.add(fl.group);
     flags.push(fl.handle);
+    if (withStand && y < 1.0) {
+      addPole(x, z, Math.max(0.55, 0.62 * scale), 7.8 * scale);
+    }
     return fl;
   };
 
@@ -250,17 +297,19 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
          vec3 rippleN = normalize(vec3((r1 * 0.14 + r2 * 0.09), 1.0, (r2 * 0.14 - r1 * 0.09)));
 
          vec3 viewDir = normalize(cameraPosition - vWorldPos);
-         float fresnel = pow(max(1.0 - max(dot(rippleN, viewDir), 0.0), 0.0001), 3.2);
-         vec3 waterCol = mix(baseWater, uSkyTint, fresnel * 0.58);
+         float fresnel = pow(max(1.0 - max(dot(rippleN, viewDir), 0.0), 0.0001), 2.8);
+         vec3 waterCol = mix(baseWater, uSkyTint, fresnel * 0.68);
 
-         // Crisp animated sun glitter track across river ripples
+         // Crisp dual-lobe animated sun glitter track across river ripples
          vec3 halfVec = normalize(normalize(uSunDir) + viewDir);
-         float spec = pow(max(dot(rippleN, halfVec), 0.0001), 72.0);
-         waterCol += uSunColor * spec * 1.45;
+         float ndh = max(dot(rippleN, halfVec), 0.0001);
+         float specTight = pow(ndh, 110.0) * 1.9;
+         float specBroad = pow(ndh, 24.0) * 0.34;
+         waterCol += uSunColor * (specTight + specBroad);
 
-         // Subtle turquoise crest & whitewater bank shimmer
-         float foam = smoothstep(0.32, 0.48, vWaveH + r1 * 0.12) * (1.0 - shoreBand * 0.7);
-         waterCol = mix(waterCol, vec3(0.88, 0.97, 1.0), foam * 0.28);
+         // Turquoise crest & whitewater bank shimmer
+         float foam = smoothstep(0.28, 0.46, vWaveH + r1 * 0.14) * (1.0 - shoreBand * 0.62);
+         waterCol = mix(waterCol, vec3(0.9, 0.98, 1.0), foam * 0.34);
 
          diffuseColor.rgb = waterCol;`
       );
@@ -330,6 +379,8 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
     flags.push(yf.handle);
     group.add(ym);
     yachts.push({ mesh: ym, baseY: -0.6, phase: i * 1.7 });
+    // Solid river-layer hull collider so speedboats & jet skis cannot clip through yachts
+    addBoxProp(yx, yz, 4.6, 12.2, 5.2, 'river');
   }
 
   // Circling blimp high over Saigon skyline
@@ -392,11 +443,18 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
   bollardInst.computeBoundingSphere();
   group.add(bollardInst);
 
-  // Continuous sleek riverfront handrail segments flanking bridges
-  for (const [sz, ez] of [[-174, -14], [14, 126], [154, 174]] as Array<[number, number]>) {
+  // Continuous sleek riverfront handrail segments flanking bridges & leaving open pier walkways
+  for (const [sz, ez] of [
+    [-174, -81.8],
+    [-74.2, -14],
+    [14, 28.2],
+    [35.8, 126],
+    [154, 174],
+  ] as Array<[number, number]>) {
     const rail = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.12, ez - sz), railPostMat);
     rail.position.set(RIVER_WEST_X - 1.1, 1.2, (sz + ez) / 2);
     group.add(rail);
+    addBoxProp(RIVER_WEST_X - 1.1, (sz + ez) / 2, 0.42, ez - sz, 1.25);
   }
 
   // Stone benches, sidewalk coffee tables & shade trees along Bến Bạch Đằng promenade
@@ -406,6 +464,7 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
     const bench = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.52, 2.4), benchMat);
     bench.position.set(RIVER_WEST_X - 4.8, 0.42, bz);
     group.add(bench);
+    addBoxProp(RIVER_WEST_X - 4.8, bz, 0.92, 2.58, 0.78);
     if (bz % 56 === 0) {
       const umb = createBeachUmbrella(bz > 0 ? 0xdc2626 : 0x0284c7);
       umb.position.set(154.5, 0.2, bz + 8);
@@ -413,12 +472,14 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
       const tbl = createCafeTableSet(bz > 0 ? 0x2563eb : 0xdc2626);
       tbl.position.set(154.5, 0.2, bz + 8);
       group.add(tbl);
+      addPole(154.5, bz + 8, 1.02, 2.8);
     }
   }
   for (const tz of [-64, -28, 60, 96]) {
     const shadeTree = createBroadleafTree(0.95, tz === 60 ? 0xa855f7 : undefined);
     shadeTree.position.set(152.0, 0.14, tz);
     group.add(shadeTree);
+    addPole(152.0, tz, 0.58, 5.2);
   }
   // Bạch Đằng pier waiting pavilion canopy (Waterbus station)
   const canopyMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.6 });
@@ -429,11 +490,13 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
     const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 4.0, 6), railPostMat);
     leg.position.set(px, 2.1, pz);
     group.add(leg);
+    addPole(px, pz, 0.24, 4.2);
   }
   const bdCart = createBanhMiCart(0xdc2626);
   bdCart.position.set(154.2, 0.2, 44);
   bdCart.rotation.y = Math.PI / 2;
   group.add(bdCart);
+  addBoxProp(154.2, 44, 0.96, 1.82, 2.2);
 
   // Bến Bạch Đằng Signboard Arch facing Nguyễn Huệ / River
   const bdArch = new THREE.Group();
@@ -449,6 +512,7 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
     const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 5.4, 8), railPostMat);
     leg.position.set(0, 2.7, lz);
     bdArch.add(leg);
+    addPole(157, 32 + lz, 0.28, 5.5);
   }
   group.add(bdArch);
 
@@ -474,6 +538,7 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
     }
   }
   addVietnamFlag(195, 0.32, 28.6, 0.85, 0, false);
+  addPole(195, 28.6, 0.45, 7.2);
 
   // North Ba Son Boat Slip (x=166..194, z=-82..-74)
   const northDock = new THREE.Mesh(new THREE.BoxGeometry(28, 0.36, 8), pierWoodMat);
@@ -488,6 +553,7 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
     }
   }
   addVietnamFlag(193, 0.32, -81.4, 0.82, 0, false);
+  addPole(193, -81.4, 0.45, 7.2);
 
   // 2b. Thủ Thiêm / Vinhomes Central Park East Bank (x=264..412, z=-195..195)
   const eastLand = new THREE.Mesh(
@@ -566,11 +632,14 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
     for (const px of [279, 316, 386]) {
       if (px === 316 && Math.abs(pz) < 38) continue;
       if (px === 279 && (Math.abs(pz) < 16 || Math.abs(pz - 140) < 16)) continue;
+      const pxPos = px + (rand() - 0.5) * 4;
+      const pzPos = pz + (rand() - 0.5) * 5;
       const palm = createPalmTree(9.2 + rand() * 4, 0.18);
-      palm.group.position.set(px + (rand() - 0.5) * 4, 0.08, pz + (rand() - 0.5) * 5);
+      palm.group.position.set(pxPos, 0.08, pzPos);
       palm.group.rotation.y = rand() * Math.PI * 2;
       group.add(palm.group);
       palmCrowns.push(palm);
+      addPole(pxPos, pzPos, 0.42, 8.8);
     }
   }
 
@@ -620,6 +689,37 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
   thuThiemBridge.position.set(0, 0, BRIDGE_SOUTH_Z);
   group.add(thuThiemBridge);
 
+  // Solid layered bridge colliders: guardrails, slanted pylons & concrete river piers
+  const addBridgeColliders = (bridgeZ: number, deckW: number, isMain: boolean) => {
+    const railOffset = deckW / 2 - 0.2;
+    const riverLen = RIVER_EAST_X - RIVER_WEST_X;
+    const riverCx = (RIVER_WEST_X + RIVER_EAST_X) / 2;
+    const westApproachLen = RIVER_WEST_X - BRIDGE_START_X;
+    const eastApproachLen = BRIDGE_END_X - RIVER_EAST_X;
+    for (const side of [-1, 1]) {
+      const rz = bridgeZ + side * railOffset;
+      // Land-side ramp guardrails block pedestrians/cars from walking through the sides
+      addBoxProp(BRIDGE_START_X + westApproachLen / 2, rz, westApproachLen, 0.65, 2.2, 'all');
+      addBoxProp(RIVER_EAST_X + eastApproachLen / 2, rz, eastApproachLen, 0.65, 2.2, 'all');
+      // River-span deck guardrails (active on bridge so boats still cruise underneath!)
+      addBoxProp(riverCx, rz, riverLen, 0.65, 10.5, 'bridge');
+    }
+    // Concrete river piers spaced across Sông Sài Gòn (matches i=4, 11, 18 in createBaSonBridge)
+    const segLen = (BRIDGE_END_X - BRIDGE_START_X) / 22;
+    for (const pi of [4, 11, 18]) {
+      const px = BRIDGE_START_X + (pi + 0.5) * segLen;
+      addBoxProp(px, bridgeZ, 2.8, deckW * 0.74, 8.2, 'river');
+    }
+    // Asymmetric slanted white pylon bases on Cầu Ba Son
+    if (isMain) {
+      for (const side of [-1, 1]) {
+        addBoxProp(216, bridgeZ + side * (deckW / 2 + 0.3), 3.0, 2.4, 56, 'bridge');
+      }
+    }
+  };
+  addBridgeColliders(BRIDGE_MAIN_Z, 16.5, true);
+  addBridgeColliders(BRIDGE_SOUTH_Z, 14.5, false);
+
   // Subtle river channel navigation buoys
   const buoys: { mesh: THREE.Group; baseX: number; baseZ: number; phase: number }[] = [];
   const buoySpots: Array<[number, number, number]> = [
@@ -629,6 +729,7 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
   ];
   for (let i = 0; i < buoySpots.length; i++) {
     const [bx, bz, col] = buoySpots[i];
+    addPole(bx, bz, 0.78, 2.4, 'river');
     const bg = new THREE.Group();
     const bFloat = new THREE.Mesh(
       new THREE.CylinderGeometry(0.6, 0.75, 0.85, 10),
@@ -652,7 +753,8 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
     bumpScale: 0.05,
     roughnessMap: textures.roadRoughness,
     roughness: 0.86,
-    metalness: 0.1,
+    metalness: 0.14,
+    envMapIntensity: 0.65,
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
@@ -661,12 +763,15 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
     map: textures.roadIntersection,
     bumpMap: textures.roadBump,
     bumpScale: 0.05,
-    roughness: 0.74,
-    metalness: 0.1,
+    roughnessMap: textures.roadRoughness,
+    roughness: 0.78,
+    metalness: 0.14,
+    envMapIntensity: 0.65,
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
   });
+  roadMats.push(roadStraightNS, interMat);
 
   const interGeo = new THREE.PlaneGeometry(ROAD_WIDTH, ROAD_WIDTH);
   interGeo.rotateX(-Math.PI / 2);
@@ -713,6 +818,53 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
     accentLights.push(pl);
   }
 
+  // Zero-cost GTA 6 Additive Neon & Golden Street Glow Pools (no PointLight shader cost!)
+  const poolTex = createNeonPoolTexture();
+  const poolGeo = new THREE.PlaneGeometry(1, 1);
+  poolGeo.rotateX(-Math.PI / 2);
+  const poolDefs: Array<[number, number, number, number]> = [
+    // Nguyễn Huệ neon coral & warm gold walkway glow
+    [35, -35, 34, 0xffa85c],
+    [35, -62, 26, 0xff4f92],
+    [35, -10, 26, 0x38e8ff],
+    // Chợ Bến Thành & Bưu Điện
+    [35, 35, 30, 0xffc857],
+    [-35, -35, 28, 0xffbe6b],
+    [-35, 35, 26, 0xffb366],
+    // Bitexco cyber-cyan & coral downtown
+    [105, -35, 32, 0x38d8ff],
+    [105, 0, 24, 0xff4f88],
+    [70, -70, 22, 0x38d8ff],
+    [0, 0, 26, 0xffb05c],
+    // Bến Bạch Đằng waterfront
+    [156, 32, 28, 0xff8d6b],
+    [156, -24, 24, 0x38e8ff],
+    [156, -78, 22, 0xff4f92],
+    // Landmark 81 & Thủ Thiêm
+    [342, 0, 56, 0x38d8ff],
+    [292, 0, 28, 0xff62a5],
+  ];
+  const poolMatByColor = new Map<number, THREE.MeshBasicMaterial>();
+  for (const [px, pz, scale, col] of poolDefs) {
+    let mat = poolMatByColor.get(col);
+    if (!mat) {
+      mat = new THREE.MeshBasicMaterial({
+        map: poolTex,
+        color: col,
+        transparent: true,
+        opacity: 0.0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      poolMatByColor.set(col, mat);
+      neonPoolMats.push(mat);
+    }
+    const pm = new THREE.Mesh(poolGeo, mat);
+    pm.position.set(px, 0.19, pz);
+    pm.scale.set(scale, 1, scale);
+    group.add(pm);
+  }
+
   // 4. District 1 Sidewalks, Heritage Landmarks & Urban Blocks
   const sidewalkMat = new THREE.MeshStandardMaterial({
     map: textures.sidewalk,
@@ -728,28 +880,50 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
   const tinRoofMats = [0x475569, 0x1e40af, 0x991b1b, 0x166534].map(
     (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.72, metalness: 0.25 })
   );
-  const glassRoofMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45, metalness: 0.3 });
-  const railTrimMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.65 });
-  const acMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.58 });
-  const villaRoofMat = new THREE.MeshStandardMaterial({ color: 0xa1412b, roughness: 0.85 });
-  const villaWallMat = new THREE.MeshStandardMaterial({ color: 0xf4d275, roughness: 0.8 });
-  const sharedGlassWallMat = new THREE.MeshStandardMaterial({
+  const glassRoofMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.36, metalness: 0.45 });
+  const railTrimMat = new THREE.MeshStandardMaterial({ color: 0x2a3647, roughness: 0.42, metalness: 0.65 });
+  const acMat = new THREE.MeshStandardMaterial({ color: 0xe8edf5, roughness: 0.45, metalness: 0.25 });
+  const inoxTankMat = new THREE.MeshStandardMaterial({ color: 0xd9e4f2, roughness: 0.18, metalness: 0.92 });
+  const villaRoofMat = new THREE.MeshStandardMaterial({ color: 0xaa4228, roughness: 0.78 });
+  const villaWallMat = new THREE.MeshStandardMaterial({ color: 0xf7d67b, roughness: 0.74 });
+  const villaShutterMat = new THREE.MeshStandardMaterial({ color: 0x1f6b4b, roughness: 0.62 });
+  const towerNeonTrimMats = [0xff4da6, 0x38bdf8, 0xfbbf24].map((c) => {
+    const m = new THREE.MeshStandardMaterial({
+      color: c,
+      emissive: c,
+      emissiveIntensity: 1.9,
+      roughness: 0.2,
+    });
+    neonTrimMats.push(m);
+    return m;
+  });
+  const sharedGlassWallMat = new THREE.MeshPhysicalMaterial({
     map: textures.glassTower.map,
     emissiveMap: textures.glassTower.emissiveMap,
+    roughnessMap: textures.glassTower.roughnessMap,
+    bumpMap: textures.glassTower.bumpMap,
+    bumpScale: 0.08,
     emissive: 0xffffff,
     emissiveIntensity: 0.55,
-    roughness: 0.18,
-    metalness: 0.72,
+    roughness: 1.0,
+    metalness: 0.84,
+    clearcoat: 0.92,
+    clearcoatRoughness: 0.07,
+    envMapIntensity: 1.85,
   });
   buildingEmissiveMats.push(sharedGlassWallMat);
   const sharedFacadeMats = textures.facades.map((fp) => {
     const m = new THREE.MeshStandardMaterial({
       map: fp.map,
       emissiveMap: fp.emissiveMap,
+      roughnessMap: fp.roughnessMap,
+      bumpMap: fp.bumpMap,
+      bumpScale: 0.09,
       emissive: 0xffffff,
       emissiveIntensity: 0.55,
-      roughness: 0.74,
-      metalness: 0.08,
+      roughness: 1.0,
+      metalness: 0.14,
+      envMapIntensity: 1.15,
     });
     buildingEmissiveMats.push(m);
     return m;
@@ -777,6 +951,7 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
         lamp.group.rotation.y = rot;
         group.add(lamp.group);
         lampBulbMats.push(lamp.bulbMat);
+        addPole(lx, lz, 0.38, 6.8);
       }
 
       // 1) PHỐ ĐI BỘ NGUYỄN HUỆ (bx=2, bz=1 -> cx=35, cz=-35)
@@ -837,6 +1012,7 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
           const post = new THREE.Mesh(new THREE.BoxGeometry(0.45, 6.4, 0.45), railPostMat);
           post.position.set(cx + lx, 3.2, cz - 23.5);
           group.add(post);
+          addBoxProp(cx + lx, cz - 23.5, 0.52, 0.52, 6.4);
         }
 
         // Corner palm planters, flowerbeds, benches, sidewalk café & bánh mì cart on Nguyễn Huệ!
@@ -845,6 +1021,7 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
           palm.group.position.set(cx + px, 0.18, cz + pz);
           group.add(palm.group);
           palmCrowns.push(palm);
+          addPole(cx + px, cz + pz, 0.42, 8.6);
         }
         const flowerBedMat = new THREE.MeshStandardMaterial({ color: 0x78716c, roughness: 0.85 });
         const flowerMat = new THREE.MeshStandardMaterial({ color: 0xfb7185, roughness: 0.8 });
@@ -856,6 +1033,7 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
           const blooms = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.18, 0.8), flowerMat);
           blooms.position.set(cx + fx, 1.06, cz + fz);
           group.add(bed, hedge, blooms);
+          addBoxProp(cx + fx, cz + fz, 3.8, 1.8, 1.15);
         }
         for (const [tx, tz, scol, ucol] of [
           [-15.5, 4, 0x2563eb, 0xdc2626],
@@ -868,15 +1046,18 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
           const umb = createBeachUmbrella(ucol);
           umb.position.set(cx + tx, 0.19, cz + tz);
           group.add(set, umb);
+          addPole(cx + tx, cz + tz, 1.02, 2.8);
         }
         const nhCart = createBanhMiCart(0xea580c);
         nhCart.position.set(cx + 12.5, 0.19, cz + 17.5);
         nhCart.rotation.y = Math.PI;
         group.add(nhCart);
+        addBoxProp(cx + 12.5, cz + 17.5, 1.88, 1.04, 2.2);
         for (const bz of [-16, 16]) {
           const bench = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.48, 0.72), benchMat);
           bench.position.set(cx, 0.42, cz + bz);
           group.add(bench);
+          addBoxProp(cx, cz + bz, 2.96, 0.9, 0.78);
         }
         continue;
       }
@@ -893,9 +1074,11 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
         const btCart = createBanhMiCart(0xdc2626);
         btCart.position.set(cx - 12, 0.16, cz + 19.5);
         group.add(btCart);
+        addBoxProp(cx - 12, cz + 19.5, 1.88, 1.04, 2.2);
         const btCafe = createCafeTableSet(0xdc2626);
         btCafe.position.set(cx + 12, 0.16, cz + 19.5);
         group.add(btCafe);
+        addPole(cx + 12, cz + 19.5, 1.02, 0.9);
         colliders.push({ minX: cx - 18.2, maxX: cx + 18.2, minZ: cz - 16.5, maxZ: cz + 16.5, height: 18 });
         continue;
       }
@@ -918,10 +1101,12 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
         const statue = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.45, 2.1, 8), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 }));
         statue.position.set(cx, 2.9, cz + 17.5);
         group.add(ped, statue);
+        addBoxProp(cx, cz + 17.5, 2.3, 2.3, 3.8);
         for (const [tx, tz] of [[-19, -18], [19, -18], [-19, 10], [19, 10]]) {
           const t = createBroadleafTree(1.05, tx < 0 ? 0xa855f7 : undefined);
           t.position.set(cx + tx, 0.18, cz + tz);
           group.add(t);
+          addPole(cx + tx, cz + tz, 0.62, 5.4);
         }
         addVietnamFlag(cx - 18, 0.18, cz + 18, 1.05, 0);
         addVietnamFlag(cx + 18, 0.18, cz + 18, 1.05, 0);
@@ -939,12 +1124,15 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
           const t = createBroadleafTree(0.95);
           t.position.set(cx + tx, 0.14, cz - 14);
           group.add(t);
+          addPole(cx + tx, cz - 14, 0.58, 5.2);
         }
         const poBench = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.48, 0.72), benchMat);
         poBench.position.set(cx - 9, 0.38, cz - 15.5);
         const poBench2 = poBench.clone();
         poBench2.position.x = cx + 9;
         group.add(poBench, poBench2);
+        addBoxProp(cx - 9, cz - 15.5, 3.36, 0.9, 0.78);
+        addBoxProp(cx + 9, cz - 15.5, 3.36, 0.9, 0.78);
         addVietnamFlag(cx - 16, 0.14, cz - 18, 1.0, 0);
         addVietnamFlag(cx + 16, 0.14, cz - 18, 1.0, 0);
         colliders.push({ minX: cx - 17.5, maxX: cx + 17.5, minZ: cz - 10, maxZ: cz + 10, height: 14 });
@@ -1024,16 +1212,18 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
             const umb = createBeachUmbrella(0xdc2626);
             umb.position.set(px + 9.2, 0.16, pz + 3.2);
             group.add(set, umb);
+            addPole(px + 9.2, pz + 3.2, 1.02, 2.8);
           } else if (walkIn === 'pho') {
             const set = createCafeTableSet(0xdc2626);
             set.position.set(px - 3.6, 0.16, pz + 8.6);
             group.add(set);
+            addPole(px - 3.6, pz + 8.6, 1.02, 0.9);
           }
           continue;
         }
 
         if (isColonialZone) {
-          // French colonial yellow stucco villa with terracotta hipped roof & green shutter trim
+          // French colonial yellow stucco villa with terracotta hipped roof, portico & green shutter balconies
           const vh = 10 + (s % 2) * 3.5;
           const vBody = new THREE.Mesh(new THREE.BoxGeometry(bw - 1.5, vh, bd - 1.5), villaWallMat);
           vBody.position.set(px, 0.14 + vh / 2, pz);
@@ -1042,9 +1232,19 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
           const vRoof = new THREE.Mesh(new THREE.ConeGeometry((bw - 0.5) * 0.72, 4.4, 4), villaRoofMat);
           vRoof.rotation.y = Math.PI / 4;
           vRoof.position.set(px, 0.14 + vh + 2.2, pz);
-          const vTrim = new THREE.Mesh(new THREE.BoxGeometry(bw - 0.9, 0.55, bd - 0.9), railTrimMat);
+          const vTrim = new THREE.Mesh(new THREE.BoxGeometry(bw - 0.8, 0.58, bd - 0.8), railTrimMat);
           vTrim.position.set(px, 0.14 + vh, pz);
-          group.add(vBody, vRoof, vTrim);
+          const vPortico = new THREE.Mesh(new THREE.BoxGeometry(bw * 0.42, 0.35, 2.2), villaRoofMat);
+          vPortico.position.set(px, 0.14 + 4.2, pz + bd / 2 - 0.15);
+          const vShutterL = new THREE.Mesh(new THREE.BoxGeometry(2.1, 2.4, 0.25), villaShutterMat);
+          vShutterL.position.set(px - bw * 0.22, 0.14 + 6.8, pz + bd / 2 - 0.68);
+          const vShutterR = vShutterL.clone();
+          vShutterR.position.x = px + bw * 0.22;
+          const vBalc = new THREE.Mesh(new THREE.BoxGeometry(bw * 0.68, 0.22, 1.0), villaWallMat);
+          vBalc.position.set(px, 0.14 + 5.2, pz + bd / 2 - 0.35);
+          const vRail = new THREE.Mesh(new THREE.BoxGeometry(bw * 0.68, 0.1, 0.1), railTrimMat);
+          vRail.position.set(px, 0.14 + 6.1, pz + bd / 2 + 0.12);
+          group.add(vBody, vRoof, vTrim, vPortico, vShutterL, vShutterR, vBalc, vRail);
           colliders.push({
             minX: px - (bw - 1.5) / 2,
             maxX: px + (bw - 1.5) / 2,
@@ -1073,23 +1273,51 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
         building.receiveShadow = true;
         group.add(building);
 
-        const crown = new THREE.Mesh(new THREE.BoxGeometry(bw * 0.64, 1.5, bd * 0.64), roofMat);
-        crown.position.set(px, 0.14 + h + 0.75, pz);
+        const crown = new THREE.Mesh(new THREE.BoxGeometry(bw * 0.64, 1.6, bd * 0.64), roofMat);
+        crown.position.set(px, 0.14 + h + 0.8, pz);
         group.add(crown);
 
-        // Authentic Vietnamese tube-house details (mái tôn awning, balcony ledge, AC unit, signage)
+        // Glass Tower vertical architectural corner fins & glowing Vice City rooftop neon band
+        if (isGlass) {
+          const finGeo = new THREE.BoxGeometry(0.45, h + 0.4, 0.45);
+          for (const fx of [-1, 1]) {
+            for (const fz of [-1, 1]) {
+              const fin = new THREE.Mesh(finGeo, railTrimMat);
+              fin.position.set(px + fx * (bw / 2 - 0.05), 0.14 + h / 2, pz + fz * (bd / 2 - 0.05));
+              group.add(fin);
+            }
+          }
+          const neonMat = towerNeonTrimMats[(bx + bz + s) % towerNeonTrimMats.length];
+          const neonBand = new THREE.Mesh(new THREE.BoxGeometry(bw + 0.25, 0.34, bd + 0.25), neonMat);
+          neonBand.position.set(px, 0.14 + h - 0.28, pz);
+          group.add(neonBand);
+        }
+
+        // Authentic Vietnamese tube-house details (mái tôn awning + struts, railings, AC unit, rooftop bồn nước, signage)
         if (!isGlass) {
           const awning = new THREE.Mesh(
-            new THREE.BoxGeometry(bw * 0.88, 0.16, 2.2),
+            new THREE.BoxGeometry(bw * 0.88, 0.18, 2.3),
             tinRoofMats[(bx + s) % tinRoofMats.length]
           );
-          awning.position.set(px, 0.14 + 4.2, pz + bd / 2 + 0.95);
+          awning.position.set(px, 0.14 + 4.2, pz + bd / 2 + 1.0);
           awning.rotation.x = 0.22;
-          const balc = new THREE.Mesh(new THREE.BoxGeometry(bw * 0.78, 0.28, 1.1), railTrimMat);
-          balc.position.set(px, 0.14 + 8.0, pz + bd / 2 + 0.45);
-          const ac = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.65, 0.5), acMat);
+          const strutGeo = new THREE.BoxGeometry(0.12, 1.2, 0.12);
+          const strutL = new THREE.Mesh(strutGeo, railTrimMat);
+          strutL.position.set(px - bw * 0.36, 0.14 + 3.55, pz + bd / 2 + 1.4);
+          strutL.rotation.x = 0.45;
+          const strutR = strutL.clone();
+          strutR.position.x = px + bw * 0.36;
+
+          const balc = new THREE.Mesh(new THREE.BoxGeometry(bw * 0.78, 0.26, 1.15), railTrimMat);
+          balc.position.set(px, 0.14 + 8.0, pz + bd / 2 + 0.48);
+          const balcRail = new THREE.Mesh(new THREE.BoxGeometry(bw * 0.78, 0.12, 0.1), inoxTankMat);
+          balcRail.position.set(px, 0.14 + 8.95, pz + bd / 2 + 1.0);
+          const ac = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.68, 0.52), acMat);
           ac.position.set(px + bw * 0.28, 0.14 + 6.4, pz + bd / 2 + 0.28);
-          group.add(awning, balc, ac);
+          const waterTank = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.85, 2.1, 10), inoxTankMat);
+          waterTank.rotation.z = Math.PI / 2;
+          waterTank.position.set(px - bw * 0.2, 0.14 + h + 2.4, pz + bd * 0.1);
+          group.add(awning, strutL, strutR, balc, balcRail, ac, waterTank);
 
           if ((bx + bz + s) % 2 === 0) {
             const vSign = new THREE.Mesh(
@@ -1171,6 +1399,7 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
     palm.group.rotation.y = rand() * Math.PI * 2;
     group.add(palm.group);
     palmCrowns.push(palm);
+    addPole(151.5, z, 0.42, 8.8);
   }
 
   // 7. Traffic Lights & Zebra Crosswalks at Quận 1 Intersections
@@ -1220,6 +1449,11 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
     ewB.group.position.set(ix - 8.7, 0.06, iz + 8.7);
     ewB.group.rotation.y = Math.PI / 2;
     group.add(nsA.group, nsB.group, ewA.group, ewB.group);
+    // Exact vertical steel pole colliders (0.52m covers base flange + pedBox + sideHead; mast arm stays overhead)
+    addPole(ix - 8.7, iz - 8.7, 0.52, 6.2);
+    addPole(ix + 8.7, iz + 8.7, 0.52, 6.2);
+    addPole(ix + 8.7, iz - 8.7, 0.52, 6.2);
+    addPole(ix - 8.7, iz + 8.7, 0.52, 6.2);
 
     trafficLights.push({
       x: ix,
@@ -1237,6 +1471,14 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
   gymStation.position.set(gymPos.x, 0.14, gymPos.z);
   gymStation.scale.set(0.86, 0.86, 0.86);
   group.add(gymStation);
+  const gs = 0.86;
+  // Pull-up rig posts, bench press racks, dumbbell rack & sign post
+  addPole(gymPos.x + (-2.2 - 1.8) * gs, gymPos.z - 4.2 * gs, 0.22, 3.1 * gs);
+  addPole(gymPos.x + (-2.2 + 1.8) * gs, gymPos.z - 4.2 * gs, 0.22, 3.1 * gs);
+  addPole(gymPos.x + 4.5 * gs, gymPos.z - 6.5 * gs, 0.2, 3.2 * gs);
+  addBoxProp(gymPos.x + 1.8 * gs, gymPos.z - 3.8 * gs, 1.0 * gs, 1.65 * gs, 1.2 * gs);
+  addBoxProp(gymPos.x + 1.8 * gs, gymPos.z + 0.8 * gs, 1.0 * gs, 1.65 * gs, 1.2 * gs);
+  addBoxProp(gymPos.x - 3.4 * gs, gymPos.z + 3.2 * gs, 0.85 * gs, 3.2 * gs, 1.0 * gs);
 
   // 8. Explosive Barrels
   const barrelSpots: Array<[number, number]> = [
@@ -1451,6 +1693,7 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
   return {
     group,
     colliders,
+    propColliders,
     interiors,
     ramps,
     barrels,
@@ -1472,6 +1715,8 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
     buildingEmissiveMats,
     neonTrimMats,
     lampBulbMats,
+    roadMats,
+    neonPoolMats,
     roadCoords: ROAD_COORDS,
     worldHalfSize: WORLD_HALF,
     beachX: BEACH_START_X,

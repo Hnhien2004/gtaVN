@@ -27,8 +27,18 @@ export interface ProceduralTexturePack {
   vnShopSigns: THREE.CanvasTexture[];
   interiorWoodFloor: THREE.CanvasTexture;
   interiorTileFloor: THREE.CanvasTexture;
-  facades: { map: THREE.CanvasTexture; emissiveMap: THREE.CanvasTexture }[];
-  glassTower: { map: THREE.CanvasTexture; emissiveMap: THREE.CanvasTexture };
+  facades: {
+    map: THREE.CanvasTexture;
+    emissiveMap: THREE.CanvasTexture;
+    roughnessMap: THREE.CanvasTexture;
+    bumpMap: THREE.CanvasTexture;
+  }[];
+  glassTower: {
+    map: THREE.CanvasTexture;
+    emissiveMap: THREE.CanvasTexture;
+    roughnessMap: THREE.CanvasTexture;
+    bumpMap: THREE.CanvasTexture;
+  };
   dispose: () => void;
 }
 
@@ -445,7 +455,12 @@ function createArtDecoFacade(
   litColors: string[],
   anisotropy: number,
   seedOffset: number
-): { map: THREE.CanvasTexture; emissiveMap: THREE.CanvasTexture } {
+): {
+  map: THREE.CanvasTexture;
+  emissiveMap: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+} {
   const diffCanvas = document.createElement('canvas');
   diffCanvas.width = 256;
   diffCanvas.height = 512;
@@ -456,17 +471,36 @@ function createArtDecoFacade(
   emCanvas.height = 512;
   const eCtx = emCanvas.getContext('2d')!;
 
+  const roughCanvas = document.createElement('canvas');
+  roughCanvas.width = 256;
+  roughCanvas.height = 512;
+  const rCtx = roughCanvas.getContext('2d')!;
+
+  const bumpCanvas = document.createElement('canvas');
+  bumpCanvas.width = 256;
+  bumpCanvas.height = 512;
+  const bCtx = bumpCanvas.getContext('2d')!;
+
   dCtx.fillStyle = baseColor;
   dCtx.fillRect(0, 0, 256, 512);
   eCtx.fillStyle = '#000000';
   eCtx.fillRect(0, 0, 256, 512);
+  // Matte stucco/concrete exterior
+  rCtx.fillStyle = '#dedede';
+  rCtx.fillRect(0, 0, 256, 512);
+  bCtx.fillStyle = '#929292';
+  bCtx.fillRect(0, 0, 256, 512);
 
-  // Architectural cornice & horizontal banding with shadow depth
+  // Subtle architectural cornice & horizontal banding with shadow + bump depth
   for (let y = 0; y < 512; y += 64) {
     dCtx.fillStyle = trimColor;
     dCtx.fillRect(0, y, 256, 7);
     dCtx.fillStyle = 'rgba(0,0,0,0.22)';
     dCtx.fillRect(0, y + 7, 256, 3);
+    rCtx.fillStyle = '#c8c8c8';
+    rCtx.fillRect(0, y, 256, 7);
+    bCtx.fillStyle = '#e0e0e0';
+    bCtx.fillRect(0, y, 256, 7);
   }
   // Vertical Art Deco pilasters
   dCtx.fillStyle = trimColor;
@@ -509,25 +543,40 @@ function createArtDecoFacade(
         dCtx.fillRect(x, y, winW, winH);
       }
 
-      // Window mullion & sill
+      // Window mullion & sill + PBR glossy glass roughness & recessed bump depth
+      rCtx.fillStyle = '#262626';
+      rCtx.fillRect(x, y, winW, winH);
+      bCtx.fillStyle = '#383838';
+      bCtx.fillRect(x, y, winW, winH);
+
       dCtx.fillStyle = 'rgba(16,20,28,0.65)';
       dCtx.fillRect(x + winW / 2 - 1, y, 2, winH);
       dCtx.fillStyle = trimColor;
       dCtx.fillRect(x - 4, y + winH + 1, winW + 8, 4);
       eCtx.fillStyle = '#000000';
       eCtx.fillRect(x + winW / 2 - 1, y, 2, winH);
+      rCtx.fillStyle = '#c4c4c4';
+      rCtx.fillRect(x + winW / 2 - 1, y, 2, winH);
+      rCtx.fillRect(x - 4, y + winH + 1, winW + 8, 4);
+      bCtx.fillStyle = '#e8e8e8';
+      bCtx.fillRect(x - 4, y + winH + 1, winW + 8, 4);
+      bCtx.fillRect(x + winW / 2 - 1, y, 2, winH);
     }
   }
 
   return {
     map: finalizeTexture(diffCanvas, anisotropy, true),
     emissiveMap: finalizeTexture(emCanvas, anisotropy, true),
+    roughnessMap: finalizeTexture(roughCanvas, anisotropy, false),
+    bumpMap: finalizeTexture(bumpCanvas, anisotropy, false),
   };
 }
 
 function createGlassTowerFacade(anisotropy: number): {
   map: THREE.CanvasTexture;
   emissiveMap: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
 } {
   const diffCanvas = document.createElement('canvas');
   diffCanvas.width = 256;
@@ -539,10 +588,25 @@ function createGlassTowerFacade(anisotropy: number): {
   emCanvas.height = 512;
   const eCtx = emCanvas.getContext('2d')!;
 
+  const roughCanvas = document.createElement('canvas');
+  roughCanvas.width = 256;
+  roughCanvas.height = 512;
+  const rCtx = roughCanvas.getContext('2d')!;
+
+  const bumpCanvas = document.createElement('canvas');
+  bumpCanvas.width = 256;
+  bumpCanvas.height = 512;
+  const bCtx = bumpCanvas.getContext('2d')!;
+
   dCtx.fillStyle = '#112031';
   dCtx.fillRect(0, 0, 256, 512);
   eCtx.fillStyle = '#000000';
   eCtx.fillRect(0, 0, 256, 512);
+  // Matte aluminum mullion grid baseline
+  rCtx.fillStyle = '#9c9c9c';
+  rCtx.fillRect(0, 0, 256, 512);
+  bCtx.fillStyle = '#d4d4d4';
+  bCtx.fillRect(0, 0, 256, 512);
 
   let rng = 9991;
   const rand = () => {
@@ -563,19 +627,30 @@ function createGlassTowerFacade(anisotropy: number): {
         dCtx.fillStyle = rand() > 0.5 ? '#1c354f' : '#14273b';
         dCtx.fillRect(x + 3, y + 4, 26, 22);
       }
+      // Glossy low-roughness curtain wall glass panes recessed inside mullions
+      rCtx.fillStyle = '#1a1a1a';
+      rCtx.fillRect(x + 3, y + 4, 26, 22);
+      bCtx.fillStyle = '#404040';
+      bCtx.fillRect(x + 3, y + 4, 26, 22);
     }
     dCtx.fillStyle = '#0a121b';
     dCtx.fillRect(0, y, 256, 4);
+    rCtx.fillStyle = '#b4b4b4';
+    rCtx.fillRect(0, y, 256, 4);
+    bCtx.fillStyle = '#ededed';
+    bCtx.fillRect(0, y, 256, 4);
   }
 
   return {
     map: finalizeTexture(diffCanvas, anisotropy, true),
     emissiveMap: finalizeTexture(emCanvas, anisotropy, true),
+    roughnessMap: finalizeTexture(roughCanvas, anisotropy, false),
+    bumpMap: finalizeTexture(bumpCanvas, anisotropy, false),
   };
 }
 
 export function createProceduralTextures(renderer: THREE.WebGLRenderer): ProceduralTexturePack {
-  const anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  const anisotropy = Math.min(16, renderer.capabilities.getMaxAnisotropy());
 
   const roadStraight = finalizeTexture(createRoadStraightCanvas(), anisotropy, true);
   const roadBump = finalizeTexture(createRoadBumpCanvas(), anisotropy, false);
@@ -782,7 +857,9 @@ export function createProceduralTextures(renderer: THREE.WebGLRenderer): Procedu
     busRouteSign,
     glassTower.map,
     glassTower.emissiveMap,
-    ...facades.flatMap((f) => [f.map, f.emissiveMap]),
+    glassTower.roughnessMap,
+    glassTower.bumpMap,
+    ...facades.flatMap((f) => [f.map, f.emissiveMap, f.roughnessMap, f.bumpMap]),
   ];
 
   return {
@@ -828,55 +905,156 @@ export function createSkyGradientTexture(mode: 'sunset' | 'day' | 'night'): THRE
   const grad = ctx.createLinearGradient(0, 0, 0, 512);
 
   if (mode === 'sunset') {
-    grad.addColorStop(0.0, '#140c30');
-    grad.addColorStop(0.24, '#471b59');
-    grad.addColorStop(0.48, '#b53b68');
-    grad.addColorStop(0.68, '#eb724c');
-    grad.addColorStop(0.84, '#f5b864');
-    grad.addColorStop(1.0, '#d87d52');
+    grad.addColorStop(0.0, '#0f0c2e');
+    grad.addColorStop(0.18, '#2d1654');
+    grad.addColorStop(0.36, '#7c2564');
+    grad.addColorStop(0.54, '#cc4268');
+    grad.addColorStop(0.68, '#f0714d');
+    grad.addColorStop(0.80, '#f9aa5c');
+    grad.addColorStop(0.90, '#ffd485');
+    grad.addColorStop(1.0, '#d96c5a');
   } else if (mode === 'day') {
-    grad.addColorStop(0.0, '#10448c');
-    grad.addColorStop(0.38, '#2979cc');
-    grad.addColorStop(0.72, '#5cb0eb');
-    grad.addColorStop(0.92, '#92cef2');
-    grad.addColorStop(1.0, '#b5ddf5');
+    grad.addColorStop(0.0, '#0a3a82');
+    grad.addColorStop(0.28, '#1a68c4');
+    grad.addColorStop(0.58, '#46a3eb');
+    grad.addColorStop(0.80, '#7ccbf5');
+    grad.addColorStop(0.93, '#b8e4f9');
+    grad.addColorStop(1.0, '#dcf1fb');
   } else {
-    grad.addColorStop(0.0, '#03040b');
-    grad.addColorStop(0.38, '#090c21');
-    grad.addColorStop(0.72, '#161032');
-    grad.addColorStop(0.9, '#2b153f');
-    grad.addColorStop(1.0, '#1a0d29');
+    grad.addColorStop(0.0, '#02030a');
+    grad.addColorStop(0.30, '#070a1f');
+    grad.addColorStop(0.58, '#121038');
+    grad.addColorStop(0.78, '#271447');
+    grad.addColorStop(0.90, '#451a4e');
+    grad.addColorStop(1.0, '#1f1030');
   }
 
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 512, 512);
 
   if (mode === 'night') {
-    for (let i = 0; i < 280; i++) {
-      const sx = Math.random() * 512;
-      const sy = Math.random() * 250;
-      const r = Math.random() > 0.85 ? 1.8 : 0.9;
-      ctx.fillStyle = `rgba(255,255,255,${0.32 + Math.random() * 0.6})`;
+    // Subtle diagonal Milky Way glow band
+    ctx.save();
+    ctx.translate(256, 130);
+    ctx.rotate(-0.38);
+    const mw = ctx.createLinearGradient(0, -48, 0, 48);
+    mw.addColorStop(0, 'rgba(130, 155, 255, 0)');
+    mw.addColorStop(0.5, 'rgba(165, 145, 255, 0.14)');
+    mw.addColorStop(1, 'rgba(130, 155, 255, 0)');
+    ctx.fillStyle = mw;
+    ctx.fillRect(-320, -48, 640, 96);
+    ctx.restore();
+
+    // Horizon city light pollution haze (Saigon magenta-amber glow)
+    const haze = ctx.createRadialGradient(256, 370, 20, 256, 370, 260);
+    haze.addColorStop(0, 'rgba(255, 92, 168, 0.24)');
+    haze.addColorStop(0.55, 'rgba(62, 180, 255, 0.08)');
+    haze.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = haze;
+    ctx.fillRect(0, 220, 512, 260);
+
+    // Crisp multi-tier stars
+    let sSeed = 918273;
+    const srand = () => {
+      sSeed = (sSeed * 16807) % 2147483647;
+      return (sSeed - 1) / 2147483646;
+    };
+    for (let i = 0; i < 360; i++) {
+      const sx = srand() * 512;
+      const sy = srand() * 270;
+      const bright = srand();
+      const r = bright > 0.92 ? 1.9 : bright > 0.72 ? 1.2 : 0.7;
+      const tint = bright > 0.88 ? '200, 225, 255' : bright < 0.2 ? '255, 220, 195' : '255, 255, 255';
+      ctx.fillStyle = `rgba(${tint},${0.28 + bright * 0.68})`;
       ctx.beginPath();
       ctx.arc(sx, sy, r, 0, Math.PI * 2);
       ctx.fill();
     }
   } else {
-    for (let i = 0; i < 26; i++) {
-      const cx = Math.random() * 512;
-      const cy = 110 + Math.random() * 145;
-      const rx = 38 + Math.random() * 68;
-      const ry = 8 + Math.random() * 14;
+    // Distant atmospheric horizon glow band
+    const hg = ctx.createRadialGradient(256, 330, 15, 256, 330, 220);
+    if (mode === 'sunset') {
+      hg.addColorStop(0, 'rgba(255, 220, 130, 0.45)');
+      hg.addColorStop(0.5, 'rgba(255, 118, 88, 0.16)');
+      hg.addColorStop(1, 'rgba(255, 118, 88, 0)');
+    } else {
+      hg.addColorStop(0, 'rgba(255, 250, 228, 0.34)');
+      hg.addColorStop(0.5, 'rgba(170, 228, 255, 0.12)');
+      hg.addColorStop(1, 'rgba(170, 228, 255, 0)');
+    }
+    ctx.fillStyle = hg;
+    ctx.fillRect(0, 160, 512, 260);
+
+    // Layered GTA 6 tropical cumulus clouds (shaded crown + lit underbelly)
+    let cSeed = mode === 'sunset' ? 424242 : 778899;
+    const crand = () => {
+      cSeed = (cSeed * 16807) % 2147483647;
+      return (cSeed - 1) / 2147483646;
+    };
+    for (let i = 0; i < 32; i++) {
+      const cx = crand() * 512;
+      const cy = 115 + crand() * 140;
+      const rx = 34 + crand() * 68;
+      const ry = 7 + crand() * 13;
+      const alpha = 0.16 + crand() * 0.16;
+
+      // Shaded upper volume
       ctx.fillStyle =
         mode === 'sunset'
-          ? `rgba(255, 184, 152, ${0.16 + Math.random() * 0.14})`
-          : `rgba(255, 255, 255, ${0.18 + Math.random() * 0.18})`;
+          ? `rgba(110, 44, 96, ${alpha * 0.72})`
+          : `rgba(130, 178, 220, ${alpha * 0.45})`;
       ctx.beginPath();
-      ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx, cy - ry * 0.25, rx * 0.96, ry * 0.92, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Sunlit rim underbelly
+      ctx.fillStyle =
+        mode === 'sunset'
+          ? `rgba(255, 198, 138, ${alpha * 1.15})`
+          : `rgba(255, 255, 255, ${alpha * 1.25})`;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy + ry * 0.15, rx, ry * 0.75, 0, 0, Math.PI * 2);
       ctx.fill();
     }
   }
 
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function createSunGlowTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+  const grad = ctx.createRadialGradient(128, 128, 6, 128, 128, 128);
+  grad.addColorStop(0.0, 'rgba(255, 255, 240, 1.0)');
+  grad.addColorStop(0.18, 'rgba(255, 232, 175, 0.85)');
+  grad.addColorStop(0.45, 'rgba(255, 160, 110, 0.28)');
+  grad.addColorStop(0.75, 'rgba(255, 110, 130, 0.08)');
+  grad.addColorStop(1.0, 'rgba(255, 110, 130, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 256, 256);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function createNeonPoolTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const ctx = c.getContext('2d')!;
+  const grad = ctx.createRadialGradient(64, 64, 4, 64, 64, 64);
+  grad.addColorStop(0.0, 'rgba(255, 255, 255, 0.85)');
+  grad.addColorStop(0.4, 'rgba(255, 255, 255, 0.35)');
+  grad.addColorStop(0.75, 'rgba(255, 255, 255, 0.08)');
+  grad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 128, 128);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;

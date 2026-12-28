@@ -17,15 +17,22 @@ import {
   VehicleRig,
 } from './models';
 import { GameSettings, loadSettings, saveSettings } from './settings';
-import { createProceduralTextures, createSkyGradientTexture, ProceduralTexturePack } from './textures';
+import {
+  createProceduralTextures,
+  createSkyGradientTexture,
+  createSunGlowTexture,
+  ProceduralTexturePack,
+} from './textures';
 import {
   ActiveMissionState,
   CameraMode,
   CharacterId,
   CHARACTERS,
   GamePhase,
+  hasCarDoors,
   HudSnapshot,
   HudToast,
+  isTwoWheelerType,
   isWatercraftType,
   LockedTargetHud,
   MinimapEntity,
@@ -51,6 +58,7 @@ import {
   WANTED_TIERS,
   WeaponId,
   WEAPONS,
+  WeatherMode,
 } from './types';
 
 interface VehicleEntity {
@@ -83,6 +91,10 @@ interface VehicleEntity {
   deployCooldown?: number;
   officersDeployed?: number;
   driverRig?: CharacterRig;
+  driverAlive?: boolean;
+  driverHp?: number;
+  driverRole?: 'civilian' | 'cop' | 'swat' | 'guard';
+  driverDeadSwerve?: number;
   aiNextIx: number;
   aiNextIz: number;
   aiPrevIx: number;
@@ -90,6 +102,62 @@ interface VehicleEntity {
   aiStuckTimer?: number;
   seaWaypoints?: Array<[number, number]>;
   seaWpIdx?: number;
+  leftDoorAngle?: number;
+  leftDoorTarget?: number;
+  rightDoorAngle?: number;
+  rightDoorTarget?: number;
+  aiHijackHold?: boolean;
+}
+
+interface EjectedDriverEntity {
+  rig: CharacterRig;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  heading: number;
+  pitch: number;
+  roll: number;
+  bounced: boolean;
+  timer: number;
+  phase: 'air' | 'stunned' | 'standup' | 'flee';
+  role: 'civilian' | 'cop' | 'swat' | 'guard';
+  inWater: boolean;
+}
+
+interface VehicleAnimState {
+  mode: 'enter' | 'exit';
+  vehicle: VehicleEntity;
+  phase:
+    | 'approaching'
+    | 'opening_door'
+    | 'pulling_driver'
+    | 'entering'
+    | 'closing_door'
+    | 'exiting_open'
+    | 'exiting_step'
+    | 'exiting_close';
+  timer: number;
+  duration: number;
+  startX: number;
+  startY: number;
+  startZ: number;
+  doorSide: -1 | 1;
+  isCarjack: boolean;
+  ejectedTriggered: boolean;
+  draggedDriverRig?: CharacterRig;
+  draggedDriverRole?: 'civilian' | 'cop' | 'swat' | 'guard';
+  draggedDriverStart?: [number, number, number];
+  partnerStepStart?: [number, number, number];
+  partnerStepEnd?: [number, number];
+  doorSlamPlayed?: boolean;
+  hasDoors: boolean;
+  isBike: boolean;
+  isBoat: boolean;
+  wasAliveDriver: boolean;
+  exitPos: [number, number];
 }
 
 interface PedEntity {
@@ -174,6 +242,16 @@ const _lookAtPos = new THREE.Vector3();
 const _rayOrigin = new THREE.Vector3();
 const _rayDir = new THREE.Vector3();
 const _muzzlePos = new THREE.Vector3();
+const _chopperBodyWorld = new THREE.Vector3();
+const _chopperNoseWorld = new THREE.Vector3();
+const _chopperBoomWorld = new THREE.Vector3();
+const _chopperRearBoomWorld = new THREE.Vector3();
+const _chopperTailWorld = new THREE.Vector3();
+const _gunnerHeadWorld = new THREE.Vector3();
+const _gunnerBodyWorld = new THREE.Vector3();
+const _gunnerMuzzleWorld = new THREE.Vector3();
+const _driverHeadWorld = new THREE.Vector3();
+const _driverBodyWorld = new THREE.Vector3();
 
 function loadStats(): SavedStats {
   const defaultUpgrades: VehicleUpgrades = { engineLevel: 0, nitroLevel: 0, armorLevel: 0 };
@@ -254,12 +332,24 @@ export class ViceGameEngine {
   private fillLight: THREE.DirectionalLight;
   private skyMesh: THREE.Mesh;
   private sunDisc: THREE.Mesh;
+  private sunHalo: THREE.Sprite;
+  private rainLines: THREE.LineSegments;
+  private rainPositions: Float32Array;
+  private rainSeeds: Float32Array;
+  private dustMotes: THREE.Points;
+  private dustPositions: Float32Array;
   private pmremGenerator: THREE.PMREMGenerator;
   private currentEnvRT: THREE.WebGLRenderTarget | null = null;
 
   // Game State
   private phase: GamePhase = 'title';
   private timeOfDay: TimeOfDay = 'day';
+  private weather: WeatherMode = 'clear';
+  private wetness = 0;
+  private slipstreaming = false;
+  private prevThrottle = 0;
+  private backfireCooldown = 0;
+  private camRoll = 0;
   private character: CharacterId = 'lucia';
   private cameraMode: CameraMode = 'chase';
   private playerRig: CharacterRig;
@@ -277,6 +367,9 @@ export class ViceGameEngine {
   private playerOnGround = true;
   private playerWalkPhase = 0;
   private playerVehicle: VehicleEntity | null = null;
+  private vehicleAnim: VehicleAnimState | null = null;
+  private ejectedDrivers: EjectedDriverEntity[] = [];
+  private lastSummonType: VehicleType = 'supercar';
   private cameraYaw = 0;
   private cameraPitch = 0.16;
   private targetCameraYaw = 0;
@@ -317,6 +410,31 @@ export class ViceGameEngine {
   private bustedProgress = 0;
   private chopper: PoliceChopperRig | null = null;
   private chopperAngle = 0;
+  private chopperHp = 260;
+  private readonly chopperMaxHp = 260;
+  private chopperCrashing = false;
+  private chopperCrashTimer = 0;
+  private chopperRespawnTimer = 0;
+  private chopperHitFlashTimer = 0;
+  private leftGunnerAlive = true;
+  private leftGunnerHp = 65;
+  private leftGunnerCooldown = 1.6;
+  private leftGunnerBurstLeft = 0;
+  private leftGunnerMuzzleTimer = 0;
+  private rightGunnerAlive = true;
+  private rightGunnerHp = 55;
+  private rightGunnerCooldown = 3.2;
+  private rightGunnerAimTimer = 0;
+  private rightGunnerMuzzleTimer = 0;
+  private fallingGunners: Array<{
+    group: THREE.Group;
+    vx: number;
+    vy: number;
+    vz: number;
+    rx: number;
+    rz: number;
+    life: number;
+  }> = [];
   private weapon: WeaponId = 'pistol';
   private ammo = 999;
   private magAmmo: Record<WeaponId, number> = {
@@ -329,6 +447,10 @@ export class ViceGameEngine {
   private fireCooldown = 0;
   private muzzleTimer = 0;
   private hitmarkerTimer = 0;
+  private killConfirmTimer = 0;
+  private recoilReturnPitch = 0;
+  private recoilReturnYaw = 0;
+  private crosshairTarget: 'none' | 'enemy' | 'vehicle' | 'chopper' | 'object' = 'none';
   private punchTimer = 0;
   private punchSide: 1 | -1 = 1;
   private lockedTarget: { kind: 'ped' | 'barrel'; ref: PedEntity | BarrelEntity } | null = null;
@@ -403,6 +525,43 @@ export class ViceGameEngine {
   private highFpsStreak = 0;
   private sharedSkidGeo = new THREE.PlaneGeometry(0.44, 1.15);
   private sharedRingGeo = new THREE.RingGeometry(0.6, 1.4, 28);
+  private sharedScorchGeo = new THREE.CircleGeometry(3.4, 20);
+  private sharedScorchMat = new THREE.MeshBasicMaterial({
+    color: 0x0e0b0d,
+    transparent: true,
+    opacity: 0.62,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -4,
+    polygonOffsetUnits: -4,
+  });
+  private sharedDebrisGeo = new THREE.BoxGeometry(0.44, 0.16, 0.34);
+  private sharedDebrisMat = new THREE.MeshStandardMaterial({
+    color: 0x262932,
+    roughness: 0.55,
+    metalness: 0.72,
+  });
+  private scorchMarks: Array<{ mesh: THREE.Mesh; life: number }> = [];
+  private debrisList: Array<{
+    mesh: THREE.Mesh;
+    vx: number;
+    vy: number;
+    vz: number;
+    rx: number;
+    ry: number;
+    rz: number;
+    life: number;
+  }> = [];
+  private pendingExplosions: Array<{ x: number; z: number; delay: number }> = [];
+  private flashLight!: THREE.PointLight;
+  private flashLightTimer = 0;
+  private hitstopTimer = 0;
+  private damageFlash = 0;
+  private explosionFovKick = 0;
+  private lightningCooldown = 6.5;
+  private lightningFlash = 0;
+  private thunderDelay = -1;
+  private rainSplashTimer = 0;
 
   // Mission State
   private activeMission: {
@@ -493,13 +652,15 @@ export class ViceGameEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.92;
+    this.renderer.toneMappingExposure = 1.06;
     const initialDpr = this.isSoftwareGl
       ? 1
       : Math.max(0.5, Math.min(window.devicePixelRatio, 1.35) * this.settings.renderScale);
     this.renderer.setPixelRatio(initialDpr);
     this.renderer.shadowMap.enabled = !this.isSoftwareGl && this.settings.shadowsEnabled;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.type = this.isSoftwareGl
+      ? THREE.PCFShadowMap
+      : THREE.PCFSoftShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = true;
     this.renderer.setSize(width, height);
@@ -508,15 +669,15 @@ export class ViceGameEngine {
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(62, width / height, 0.5, 1200);
 
-    // GPU-only selective UnrealBloom post-processing (high threshold so matte surfaces never wash out!)
+    // GPU-only selective UnrealBloom post-processing (crisp neon/sun gleams without washing out mattes)
     if (!this.isSoftwareGl) {
       this.composer = new EffectComposer(this.renderer);
       this.composer.addPass(new RenderPass(this.scene, this.camera));
       this.bloomPass = new UnrealBloomPass(
         new THREE.Vector2(Math.floor(width / 2), Math.floor(height / 2)),
-        0.2,
-        0.36,
-        1.38
+        0.26,
+        0.4,
+        1.18
       );
       this.composer.addPass(this.bloomPass);
       this.composer.addPass(new OutputPass());
@@ -525,30 +686,36 @@ export class ViceGameEngine {
     this.pmremGenerator = new THREE.PMREMGenerator(this.renderer);
     this.pmremGenerator.compileEquirectangularShader();
 
-    this.hemiLight = new THREE.HemisphereLight(0xff9e92, 0x2f223f, 0.38);
+    this.hemiLight = new THREE.HemisphereLight(0xffb49f, 0x31244d, 0.52);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xffb26b, 1.6);
+    this.sunLight = new THREE.DirectionalLight(0xffbd72, 2.05);
     this.sunLight.position.set(165, 62, -105);
     this.sunLight.castShadow = !this.isSoftwareGl && this.settings.shadowsEnabled;
     const shadowSize = 1024;
     this.sunLight.shadow.mapSize.width = shadowSize;
     this.sunLight.shadow.mapSize.height = shadowSize;
     this.sunLight.shadow.camera.near = 10;
-    this.sunLight.shadow.camera.far = 360;
-    const d = 72;
+    this.sunLight.shadow.camera.far = 340;
+    const d = 58;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.shadow.bias = -0.0005;
-    this.sunLight.shadow.normalBias = 0.035;
+    this.sunLight.shadow.bias = -0.00038;
+    this.sunLight.shadow.normalBias = 0.026;
+    this.sunLight.shadow.radius = 2.6;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    this.fillLight = new THREE.DirectionalLight(0x5ec6ff, 0.28);
-    this.fillLight.position.set(-120, 60, 90);
+    this.fillLight = new THREE.DirectionalLight(0x56ccf2, 0.44);
+    this.fillLight.position.set(-120, 62, 92);
     this.scene.add(this.fillLight);
+
+    this.sharedScorchGeo.rotateX(-Math.PI / 2);
+    this.flashLight = new THREE.PointLight(0xff8c2b, 0, 58, 1.4);
+    this.flashLight.visible = false;
+    this.scene.add(this.flashLight);
 
     this.skyMesh = new THREE.Mesh(
       new THREE.SphereGeometry(620, 24, 16),
@@ -561,12 +728,76 @@ export class ViceGameEngine {
     this.scene.add(this.skyMesh);
 
     this.sunDisc = new THREE.Mesh(
-      new THREE.CircleGeometry(48, 32),
-      new THREE.MeshBasicMaterial({ color: 0xffd07d, fog: false })
+      new THREE.CircleGeometry(36, 32),
+      new THREE.MeshBasicMaterial({ color: 0xffe4a8, fog: false })
     );
     this.sunDisc.position.set(420, 58, -160);
     this.sunDisc.lookAt(0, 20, 0);
     this.scene.add(this.sunDisc);
+
+    // Zero-cost volumetric atmospheric Sun/Moon glow halo billboard
+    this.sunHalo = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: createSunGlowTexture(),
+        color: 0xffd28c,
+        transparent: true,
+        opacity: 0.72,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false,
+      })
+    );
+    this.sunHalo.position.copy(this.sunDisc.position);
+    this.sunHalo.scale.set(260, 260, 1);
+    this.scene.add(this.sunHalo);
+
+    // Single-draw-call GPU Tropical Rain Curtain (320 slanted streaks following camera)
+    const rainCount = 320;
+    this.rainPositions = new Float32Array(rainCount * 6);
+    this.rainSeeds = new Float32Array(rainCount * 3);
+    for (let i = 0; i < rainCount; i++) {
+      this.rainSeeds[i * 3] = (Math.random() - 0.5) * 68;
+      this.rainSeeds[i * 3 + 1] = Math.random() * 28;
+      this.rainSeeds[i * 3 + 2] = (Math.random() - 0.5) * 68;
+    }
+    const rainGeo = new THREE.BufferGeometry();
+    rainGeo.setAttribute('position', new THREE.BufferAttribute(this.rainPositions, 3));
+    this.rainLines = new THREE.LineSegments(
+      rainGeo,
+      new THREE.LineBasicMaterial({
+        color: 0xc8e4ff,
+        transparent: true,
+        opacity: 0.34,
+        depthWrite: false,
+      })
+    );
+    this.rainLines.visible = false;
+    this.rainLines.frustumCulled = false;
+    this.scene.add(this.rainLines);
+
+    // Single-draw-call floating golden-hour atmospheric motes near camera
+    const moteCount = 90;
+    this.dustPositions = new Float32Array(moteCount * 3);
+    for (let i = 0; i < moteCount; i++) {
+      this.dustPositions[i * 3] = (Math.random() - 0.5) * 56;
+      this.dustPositions[i * 3 + 1] = 1.0 + Math.random() * 14;
+      this.dustPositions[i * 3 + 2] = (Math.random() - 0.5) * 56;
+    }
+    const moteGeo = new THREE.BufferGeometry();
+    moteGeo.setAttribute('position', new THREE.BufferAttribute(this.dustPositions, 3));
+    this.dustMotes = new THREE.Points(
+      moteGeo,
+      new THREE.PointsMaterial({
+        color: 0xffe4b8,
+        size: 0.24,
+        transparent: true,
+        opacity: 0.36,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    this.dustMotes.frustumCulled = false;
+    this.scene.add(this.dustMotes);
 
     this.textures = createProceduralTextures(this.renderer);
     this.city = buildViceCity(this.textures);
@@ -598,6 +829,7 @@ export class ViceGameEngine {
     this.chopper = createPoliceChopper();
     this.chopper.group.visible = false;
     this.scene.add(this.chopper.group);
+    this.scene.add(this.chopper.sniperLaser);
 
     const charInfo = CHARACTERS[this.character];
     this.playerRig = createCharacterModel(
@@ -673,6 +905,7 @@ export class ViceGameEngine {
             this.emitHud();
           }
           if (e.code === 'KeyM') this.toggleMute();
+          if (e.code === 'KeyL') this.toggleWeather();
 
           if (this.playerVehicle) {
             // Vehicle context controls (GTA 6 standard)
@@ -835,7 +1068,7 @@ export class ViceGameEngine {
         const adsSens = !this.playerVehicle && this.isAiming ? 0.68 : 1.0;
         const yawScale = (this.pointerLocked ? 0.0034 : 0.0052) * adsSens;
         const pitchScale = (this.pointerLocked ? 0.0028 : 0.0042) * adsSens;
-        const minPitch = this.playerVehicle ? -0.54 : -0.88; // Negative = look UP into sky!
+        const minPitch = this.playerVehicle ? -0.58 : -1.15; // Negative = look UP nearly straight overhead!
         const maxPitch = this.playerVehicle ? 1.02 : 1.12;  // Positive = look DOWN at street!
         this.targetCameraYaw -= dx * yawScale * sens;
         this.targetCameraPitch = THREE.MathUtils.clamp(
@@ -844,6 +1077,9 @@ export class ViceGameEngine {
           maxPitch
         );
         this.lastMouseMoveTime = this.elapsed;
+        // Player moving mouse cancels pending recoil recovery for 100% manual PC aim feel
+        this.recoilReturnPitch = 0;
+        this.recoilReturnYaw = 0;
       }
       this.lastPointerX = e.clientX;
       this.lastPointerY = e.clientY;
@@ -903,10 +1139,13 @@ export class ViceGameEngine {
   }
 
   private populateWorld(): void {
-    // Parked Hero Supercar, Bike, Convertible, Muscle & Truck (empty until player hops in)
+    // Parked Hero Supercar, JDM, SUV, Scooter, Superbike, Convertible, Muscle & Truck
     const heroSpots: Array<[VehicleType, number, number, number, number]> = [
       ['supercar', 143.5, 38, 0, 0xff3b5c],
-      ['bike', 146.5, 33.5, 0.25, 0xff6b2b],
+      ['jdm', 149.5, 44, 0.1, 0x1e60e8],
+      ['suv', 132.5, 46, Math.PI, 0x181c26],
+      ['scooter', 146.2, 29.5, 0.3, 0xf2f4f8],
+      ['sportbike', 146.5, 33.5, 0.25, 0xdc1e3a],
       ['convertible', 136.5, 16, Math.PI, 0x19c2b8],
       ['muscle', 74, -4, 0, 0x263869],
       ['truck', -66.5, 62, 0, 0xf5b324],
@@ -925,7 +1164,7 @@ export class ViceGameEngine {
     this.assignInitialGridRoute(cashTruck, 3, 2, 0, 1);
     this.assignNpcDriver(cashTruck, { shirt: 0x1e293b, pants: 0x0f172a, isGuard: true });
 
-    // Living Saigon Traffic (Heavy motorbikes ~40%, green/yellow taxis, Saigon buses, cars)
+    // Living Saigon Traffic (Vietnamese Scooters, Superbikes, Taxis, Luxury SUV, JDM, Ambulance 115, Buses)
     const bikeColors = [0xda251d, 0xfacc15, 0x0ea5e9, 0x16a34a, 0xf97316, 0x1e293b, 0xf8fafc];
     const carColors = [0xf8fafc, 0x159c52, 0xf4b91a, 0x3b82f6, 0xe11d48, 0x64748b, 0x20d3c2];
     const trafficSpecs: Array<{
@@ -938,24 +1177,27 @@ export class ViceGameEngine {
       isTaxi?: boolean;
       color?: number;
     }> = [
-      { type: 'bike', ix: 4, iz: 2, dx: 0, dz: -1, offset: 22 },
-      { type: 'bike', ix: 4, iz: 1, dx: 0, dz: 1, offset: 26 },
+      { type: 'scooter', ix: 4, iz: 2, dx: 0, dz: -1, offset: 22, color: 0xf2f4f8 },
+      { type: 'sportbike', ix: 4, iz: 1, dx: 0, dz: 1, offset: 26, color: 0xdc1e3a },
       { type: 'bus', ix: 4, iz: 3, dx: 0, dz: -1, offset: 32, color: 0x168a4b },
-      { type: 'convertible', ix: 4, iz: 0, dx: -1, dz: 0, offset: 30, isTaxi: true, color: 0x159c52 },
-      { type: 'bike', ix: 3, iz: 2, dx: 0, dz: -1, offset: 38 },
-      { type: 'muscle', ix: 3, iz: 1, dx: -1, dz: 0, offset: 28, isTaxi: true, color: 0xf4b91a },
+      { type: 'taxi', ix: 4, iz: 0, dx: -1, dz: 0, offset: 30, isTaxi: true, color: 0xf4b91a },
+      { type: 'scooter', ix: 3, iz: 2, dx: 0, dz: -1, offset: 38, color: 0x181c26 },
+      { type: 'suv', ix: 3, iz: 1, dx: -1, dz: 0, offset: 28, color: 0x1e293b },
       { type: 'bike', ix: 3, iz: 3, dx: 1, dz: 0, offset: 30 },
-      { type: 'convertible', ix: 2, iz: 2, dx: 1, dz: 0, offset: 25, isTaxi: true, color: 0x159c52 },
-      { type: 'bus', ix: 2, iz: 1, dx: 0, dz: 1, offset: 34, color: 0x168a4b },
-      { type: 'bike', ix: 2, iz: 3, dx: 0, dz: -1, offset: 32 },
-      { type: 'muscle', ix: 1, iz: 2, dx: -1, dz: 0, offset: 30 },
-      { type: 'bike', ix: 1, iz: 1, dx: 0, dz: -1, offset: 26 },
+      { type: 'taxi', ix: 2, iz: 2, dx: 1, dz: 0, offset: 25, isTaxi: true, color: 0x159c52 },
+      { type: 'ambulance', ix: 2, iz: 1, dx: 0, dz: 1, offset: 34, color: 0xf6f8fb },
+      { type: 'scooter', ix: 2, iz: 3, dx: 0, dz: -1, offset: 32, color: 0xda251d },
+      { type: 'jdm', ix: 1, iz: 2, dx: -1, dz: 0, offset: 30, color: 0x1e60e8 },
+      { type: 'sportbike', ix: 1, iz: 1, dx: 0, dz: -1, offset: 26, color: 0x0ea5e9 },
       { type: 'truck', ix: 1, iz: 3, dx: 1, dz: 0, offset: 32 },
-      { type: 'bike', ix: 0, iz: 2, dx: 0, dz: 1, offset: 28 },
+      { type: 'scooter', ix: 0, iz: 2, dx: 0, dz: 1, offset: 28, color: 0x64748b },
       { type: 'convertible', ix: 0, iz: 4, dx: 1, dz: 0, offset: 32 },
-      { type: 'bike', ix: 3, iz: 4, dx: 1, dz: 0, offset: 30 },
+      { type: 'suv', ix: 3, iz: 4, dx: 1, dz: 0, offset: 30, color: 0x3b4254 },
       { type: 'bike', ix: 2, iz: 0, dx: 1, dz: 0, offset: 24 },
       { type: 'supercar', ix: 3, iz: 2, dx: -1, dz: 0, offset: 42 },
+      { type: 'jdm', ix: 2, iz: 2, dx: 0, dz: -1, offset: 22, color: 0xff3b5c },
+      { type: 'taxi', ix: 1, iz: 0, dx: 1, dz: 0, offset: 26, isTaxi: true, color: 0xf4b91a },
+      { type: 'ambulance', ix: 3, iz: 3, dx: -1, dz: 0, offset: 36, color: 0xf6f8fb },
     ];
     for (let i = 0; i < trafficSpecs.length; i++) {
       const ts = trafficSpecs[i];
@@ -970,11 +1212,22 @@ export class ViceGameEngine {
       const heading = Math.atan2(-ts.dx, -ts.dz);
       const col =
         ts.color ??
-        (ts.type === 'bike'
+        (isTwoWheelerType(ts.type)
           ? bikeColors[i % bikeColors.length]
           : carColors[i % carColors.length]);
       const v = this.spawnVehicle(ts.type, sx, sz, heading, col, false, false, Boolean(ts.isTaxi));
-      v.aiSpeed = ts.type === 'bus' ? 9.5 : ts.type === 'bike' ? 14.5 + (i % 3) * 1.5 : 11.8 + (i % 3) * 2.0;
+      v.aiSpeed =
+        ts.type === 'bus'
+          ? 9.5
+          : ts.type === 'ambulance'
+            ? 14.2
+            : ts.type === 'sportbike'
+              ? 17.5 + (i % 3) * 1.5
+              : ts.type === 'scooter'
+                ? 12.2 + (i % 3) * 1.2
+                : ts.type === 'jdm' || ts.type === 'supercar'
+                  ? 15.8 + (i % 2) * 1.6
+                  : 11.8 + (i % 3) * 2.0;
       v.aiPrevIx = ts.ix;
       v.aiPrevIz = ts.iz;
       v.aiNextIx = nix;
@@ -999,6 +1252,9 @@ export class ViceGameEngine {
     const heroBoats: Array<[VehicleType, number, number, number, number]> = [
       ['speedboat', 199, 25.5, -Math.PI / 2, 0xda251d],
       ['jetski', 199, 38.5, -Math.PI / 2, 0x18d8e8],
+      ['airboat', 199, 51.5, -Math.PI / 2, 0x4b6344],
+      ['yacht', 207, 10.0, 0, 0xf7f9fc],
+      ['fishing_boat', 199, -58.5, -Math.PI / 2, 0x265fa8],
       ['jetski', 197, -84.5, -Math.PI / 2, 0xff6b2b],
       ['speedboat', 198, -71.5, -Math.PI / 2, 0xf5b942],
     ];
@@ -1017,6 +1273,22 @@ export class ViceGameEngine {
     ];
     aiBoat1.seaWpIdx = 2;
     this.assignNpcDriver(aiBoat1, { shirt: 0xf1f5f9, pants: 0x0ea5e9 });
+
+    const aiAirboat = this.spawnVehicle('airboat', 230, -92, Math.PI, 0x557548, false);
+    aiAirboat.aiSpeed = 16;
+    aiAirboat.seaWaypoints = [
+      [230, -140], [230, -20], [230, 105], [208, 105], [208, -140],
+    ];
+    aiAirboat.seaWpIdx = 1;
+    this.assignNpcDriver(aiAirboat, { shirt: 0xf97316, pants: 0x3b4d66 });
+
+    const aiFishing = this.spawnVehicle('fishing_boat', 244, 24, 0, 0x1d6ea8, false);
+    aiFishing.aiSpeed = 7.5;
+    aiFishing.seaWaypoints = [
+      [244, 130], [244, -20], [244, -135], [218, -135], [218, 130],
+    ];
+    aiFishing.seaWpIdx = 1;
+    this.assignNpcDriver(aiFishing, { shirt: 0x38bdf8, pants: 0x262936 });
 
     const aiJet = this.spawnVehicle('jetski', 238, 52, 0, 0xffb703, false);
     aiJet.aiSpeed = 18;
@@ -1340,13 +1612,24 @@ export class ViceGameEngine {
     rig.group.rotation.y = heading;
     this.updateVehicleLightsForTime(rig);
     this.scene.add(rig.group);
-    const maxH = isSwat ? 240 : isPolice ? 135 : type === 'bike' || type === 'jetski' ? 95 : 150;
+    const maxH =
+      isSwat
+        ? 240
+        : type === 'yacht'
+          ? 280
+          : type === 'ambulance' || type === 'bus' || type === 'suv'
+            ? 190
+            : isPolice
+              ? 135
+              : isTwoWheelerType(type) || type === 'jetski'
+                ? 95
+                : 150;
     const entity: VehicleEntity = {
       id: this.nextVehicleId++,
       type,
       rig,
       x,
-      y: 0.04,
+      y: isBoat ? spawnY : 0.04,
       z,
       vy: 0,
       heading,
@@ -1372,6 +1655,10 @@ export class ViceGameEngine {
       aiPrevIz: 2,
       aiNextIx: 2,
       aiNextIz: 3,
+      leftDoorAngle: 0,
+      leftDoorTarget: 0,
+      rightDoorAngle: 0,
+      rightDoorTarget: 0,
     };
     this.vehicles.push(entity);
     return entity;
@@ -1481,6 +1768,10 @@ export class ViceGameEngine {
     );
     this.mountCharacterInSeat(driver, v, v.rig.driverSeat, true);
     v.driverRig = driver;
+    v.driverAlive = true;
+    v.driverRole = opts?.isSwat ? 'swat' : opts?.isCop ? 'cop' : opts?.isGuard ? 'guard' : 'civilian';
+    v.driverHp = opts?.isSwat ? 85 : opts?.isCop ? 60 : opts?.isGuard ? 55 : 38;
+    v.driverDeadSwerve = 0;
   }
 
   private updateVehicleLightsForTime(rig: VehicleRig): void {
@@ -1554,10 +1845,165 @@ export class ViceGameEngine {
   private applyFogForCurrentTime(): void {
     // Crisp linear Fog keeps nearby streets razor-sharp & saturated while fading distant horizon
     const scale = this.settings.fogDensity === 'light' ? 1.35 : this.settings.fogDensity === 'heavy' ? 0.72 : 1.0;
+    const rainScale = this.weather === 'rain' ? 0.74 : 1.0;
     const nearBase = this.timeOfDay === 'day' ? 130 : this.timeOfDay === 'sunset' ? 110 : 90;
     const farBase = this.timeOfDay === 'day' ? 490 : this.timeOfDay === 'sunset' ? 460 : 420;
-    const color = this.timeOfDay === 'sunset' ? 0xbd626f : this.timeOfDay === 'day' ? 0x7cbbe8 : 0x0f0d26;
-    this.scene.fog = new THREE.Fog(color, nearBase * scale, farBase * scale);
+    const color =
+      this.weather === 'rain'
+        ? this.timeOfDay === 'day'
+          ? 0x5c738f
+          : this.timeOfDay === 'sunset'
+            ? 0x6f4058
+            : 0x0a0d22
+        : this.timeOfDay === 'sunset'
+          ? 0xbd626f
+          : this.timeOfDay === 'day'
+            ? 0x7cbbe8
+            : 0x0f0d26;
+    this.scene.fog = new THREE.Fog(color, nearBase * scale * rainScale, farBase * scale * rainScale);
+  }
+
+  public setWeather(mode: WeatherMode): void {
+    this.weather = mode;
+    this.rainLines.visible = mode === 'rain';
+    this.applyFogForCurrentTime();
+    this.updateNeonPoolsAndWetness(1.0);
+    this.showToast(
+      mode === 'rain' ? 'Mưa Rào Nhiệt Đới' : 'Trời Quang Nắng Đẹp',
+      mode === 'rain' ? 'Mặt đường phản chiếu ánh đèn Sài Gòn · Phím L' : 'Phím L để bật/tắt mưa',
+      'info'
+    );
+    this.emitHud();
+  }
+
+  public toggleWeather(): void {
+    this.setWeather(this.weather === 'clear' ? 'rain' : 'clear');
+  }
+
+  private updateNeonPoolsAndWetness(dt: number): void {
+    const targetWet = this.weather === 'rain' ? 1.0 : 0.0;
+    this.wetness = dt >= 1 ? this.wetness : THREE.MathUtils.damp(this.wetness, targetWet, 0.65, dt);
+
+    // Dynamically drop road roughness & raise specular env reflection during tropical rain!
+    const dryRough = 0.84;
+    const wetRough = 0.16;
+    const curRough = THREE.MathUtils.lerp(dryRough, wetRough, this.wetness);
+    const curEnv = THREE.MathUtils.lerp(0.65, 2.05, this.wetness);
+    const curMetal = THREE.MathUtils.lerp(0.14, 0.32, this.wetness);
+    for (const rm of this.city.roadMats) {
+      rm.roughness = curRough;
+      rm.envMapIntensity = curEnv;
+      rm.metalness = curMetal;
+    }
+
+    // Zero-cost additive neon pools intensify dramatically at night, sunset, & on wet rain asphalt!
+    const basePool =
+      this.timeOfDay === 'night' ? 0.36 : this.timeOfDay === 'sunset' ? 0.16 : 0.0;
+    const poolOpacity = basePool + this.wetness * (this.timeOfDay === 'day' ? 0.06 : 0.22);
+    for (const pm of this.city.neonPoolMats) {
+      pm.opacity = poolOpacity;
+    }
+  }
+
+  private updateAtmosphere(dt: number): void {
+    this.updateNeonPoolsAndWetness(dt);
+
+    // Sync rain curtain around camera with zero heap allocations
+    if (this.weather === 'rain') {
+      const cx = this.camera.position.x;
+      const cy = this.camera.position.y;
+      const cz = this.camera.position.z;
+      const count = this.rainSeeds.length / 3;
+      const fall = 38 * dt;
+      for (let i = 0; i < count; i++) {
+        let ry = this.rainSeeds[i * 3 + 1] - fall;
+        if (ry < -4) ry += 28;
+        this.rainSeeds[i * 3 + 1] = ry;
+        const rx = cx + this.rainSeeds[i * 3];
+        const rz = cz + this.rainSeeds[i * 3 + 2];
+        const baseY = Math.max(0.1, cy - 8 + ry);
+        const idx = i * 6;
+        this.rainPositions[idx] = rx;
+        this.rainPositions[idx + 1] = baseY;
+        this.rainPositions[idx + 2] = rz;
+        this.rainPositions[idx + 3] = rx - 0.18;
+        this.rainPositions[idx + 4] = baseY - 1.35;
+        this.rainPositions[idx + 5] = rz - 0.08;
+      }
+      this.rainLines.geometry.attributes.position.needsUpdate = true;
+      (this.rainLines.material as THREE.LineBasicMaterial).color.setHex(
+        this.timeOfDay === 'sunset' ? 0xffc8c0 : this.timeOfDay === 'night' ? 0x9fc4ff : 0xd8ecff
+      );
+
+      // Subtle pavement rain splash puffs around camera for tactile tropical storm feel
+      this.rainSplashTimer -= dt;
+      if (this.rainSplashTimer <= 0 && !this.isSoftwareGl) {
+        this.rainSplashTimer = 0.085;
+        const sa = Math.random() * Math.PI * 2;
+        const sr = 2.5 + Math.random() * 14;
+        const sx = cx + Math.cos(sa) * sr;
+        const sz = cz + Math.sin(sa) * sr;
+        this.spawnParticle(sx, 0.14, sz, 0xcbe9ff, 0, 1.45, 0, 0.22, 0.26, 0.85);
+      }
+
+      // Dramatic tropical lightning flashes + delayed rolling thunder audio
+      this.lightningCooldown -= dt;
+      if (this.lightningCooldown <= 0) {
+        this.lightningCooldown = 8 + Math.random() * 11;
+        this.lightningFlash = 1.0;
+        this.thunderDelay = 0.45 + Math.random() * 0.9;
+        if (!this.isSoftwareGl) {
+          this.flashLight.color.setHex(0xcbe8ff);
+          this.flashLight.position.set(cx + (Math.random() - 0.5) * 40, 32, cz + (Math.random() - 0.5) * 40);
+          this.flashLight.intensity = 160;
+          this.flashLight.visible = true;
+          this.flashLightTimer = 0.18;
+        }
+      }
+      if (this.thunderDelay > 0) {
+        this.thunderDelay -= dt;
+        if (this.thunderDelay <= 0) {
+          this.thunderDelay = -1;
+          this.audio.playThunder(0.85);
+          this.cameraShake = Math.max(this.cameraShake, 0.14);
+        }
+      }
+    }
+    if (this.lightningFlash > 0) {
+      this.lightningFlash = Math.max(0, this.lightningFlash - dt * 4.5);
+      const baseHemi = this.timeOfDay === 'day' ? 0.62 : this.timeOfDay === 'sunset' ? 0.52 : 0.46;
+      if (this.lightningFlash === 0) {
+        this.hemiLight.intensity = baseHemi;
+        this.applyFogForCurrentTime();
+      } else {
+        this.hemiLight.intensity = baseHemi + this.lightningFlash * 1.65;
+      }
+    }
+
+    // Gentle sunlit golden dust motes drifting around camera (invisible in heavy rain/night)
+    const showMotes = this.weather === 'clear' && this.timeOfDay !== 'night';
+    if (this.dustMotes.visible !== showMotes) this.dustMotes.visible = showMotes;
+    if (showMotes) {
+      const cx = this.camera.position.x;
+      const cz = this.camera.position.z;
+      const count = this.dustPositions.length / 3;
+      for (let i = 0; i < count; i++) {
+        let mx = this.dustPositions[i * 3] + Math.sin(this.elapsed * 0.4 + i) * 0.45 * dt;
+        let my = this.dustPositions[i * 3 + 1] + Math.cos(this.elapsed * 0.6 + i * 1.7) * 0.25 * dt;
+        let mz = this.dustPositions[i * 3 + 2] + Math.cos(this.elapsed * 0.35 + i) * 0.35 * dt;
+        if (mx < -28) mx += 56;
+        if (mx > 28) mx -= 56;
+        if (mz < -28) mz += 56;
+        if (mz > 28) mz -= 56;
+        if (my < 0.8) my = 14;
+        if (my > 14.5) my = 1.0;
+        this.dustPositions[i * 3] = mx;
+        this.dustPositions[i * 3 + 1] = my;
+        this.dustPositions[i * 3 + 2] = mz;
+      }
+      this.dustMotes.position.set(cx, 0, cz);
+      this.dustMotes.geometry.attributes.position.needsUpdate = true;
+    }
   }
 
   private updateViceEnvironment(mode: TimeOfDay): void {
@@ -1568,24 +2014,40 @@ export class ViceGameEngine {
       new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide })
     );
     envScene.add(dome);
-    // Add bright sun/horizon reflection panels for crisp GTA 6 glass & car clearcoat gleam!
-    const panelGeo = new THREE.PlaneGeometry(14, 4);
-    const panelCol = mode === 'day' ? 0xfff6dd : mode === 'sunset' ? 0xffae66 : 0xff4da6;
+    // Add bright sun, zenith, and Vice City horizon bounce strips for rich clearcoat & glass reflections!
+    const panelGeo = new THREE.PlaneGeometry(16, 4.5);
+    const panelCol = mode === 'day' ? 0xfff8e2 : mode === 'sunset' ? 0xffb36b : 0xff4da6;
     const panelMat = new THREE.MeshBasicMaterial({ color: panelCol, side: THREE.DoubleSide });
     const panel = new THREE.Mesh(panelGeo, panelMat);
-    panel.position.set(10, 6, -12);
+    panel.position.set(10, 6.2, -12);
     panel.lookAt(0, 0, 0);
     envScene.add(panel);
 
-    const accentGeo = new THREE.PlaneGeometry(12, 3);
-    const accentCol = mode === 'day' ? 0xd9f2ff : mode === 'sunset' ? 0xff4f88 : 0x38bdf8;
+    const accentGeo = new THREE.PlaneGeometry(14, 3.6);
+    const accentCol = mode === 'day' ? 0xc8f0ff : mode === 'sunset' ? 0xff4788 : 0x38bdf8;
     const accentMat = new THREE.MeshBasicMaterial({ color: accentCol, side: THREE.DoubleSide });
     const accent = new THREE.Mesh(accentGeo, accentMat);
-    accent.position.set(-11, 3, 10);
+    accent.position.set(-11, 3.2, 10);
     accent.lookAt(0, 0, 0);
     envScene.add(accent);
 
-    const groundColor = mode === 'day' ? 0x26485c : mode === 'sunset' ? 0x2b1a33 : 0x080716;
+    const zenithGeo = new THREE.PlaneGeometry(18, 10);
+    const zenithCol = mode === 'day' ? 0xe6f6ff : mode === 'sunset' ? 0x9b7dff : 0x1e2c6b;
+    const zenithMat = new THREE.MeshBasicMaterial({ color: zenithCol, side: THREE.DoubleSide });
+    const zenith = new THREE.Mesh(zenithGeo, zenithMat);
+    zenith.position.set(0, 14, 0);
+    zenith.rotation.x = Math.PI / 2;
+    envScene.add(zenith);
+
+    const rimGeo = new THREE.PlaneGeometry(12, 2.8);
+    const rimCol = mode === 'day' ? 0x9be7ff : mode === 'sunset' ? 0x38d9ff : 0xf43f5e;
+    const rimMat = new THREE.MeshBasicMaterial({ color: rimCol, side: THREE.DoubleSide });
+    const rim = new THREE.Mesh(rimGeo, rimMat);
+    rim.position.set(-10, 2.4, -10);
+    rim.lookAt(0, 0, 0);
+    envScene.add(rim);
+
+    const groundColor = mode === 'day' ? 0x2c566e : mode === 'sunset' ? 0x351e40 : 0x0b0a20;
     const ground = new THREE.Mesh(
       new THREE.PlaneGeometry(40, 40),
       new THREE.MeshBasicMaterial({ color: groundColor })
@@ -1595,9 +2057,9 @@ export class ViceGameEngine {
     envScene.add(ground);
 
     if (this.currentEnvRT) this.currentEnvRT.dispose();
-    this.currentEnvRT = this.pmremGenerator.fromScene(envScene, 0.03);
+    this.currentEnvRT = this.pmremGenerator.fromScene(envScene, 0.025);
     this.scene.environment = this.currentEnvRT.texture;
-    this.scene.environmentIntensity = mode === 'day' ? 0.78 : mode === 'sunset' ? 0.85 : 0.56;
+    this.scene.environmentIntensity = mode === 'day' ? 0.94 : mode === 'sunset' ? 1.08 : 0.74;
     tex.dispose();
     dome.geometry.dispose();
     (dome.material as THREE.Material).dispose();
@@ -1605,6 +2067,10 @@ export class ViceGameEngine {
     panelMat.dispose();
     accentGeo.dispose();
     accentMat.dispose();
+    zenithGeo.dispose();
+    zenithMat.dispose();
+    rimGeo.dispose();
+    rimMat.dispose();
     ground.geometry.dispose();
     (ground.material as THREE.Material).dispose();
   }
@@ -1813,28 +2279,88 @@ export class ViceGameEngine {
     this.emitHud();
   }
 
-  public summonVehicle(): void {
-    const heroCar = this.vehicles[0];
-    if (!heroCar || this.playerVehicle === heroCar) {
-      this.showToast('Đang lái xe riêng', 'Nhấn F để xuống xe trước khi gọi', 'info');
+  public summonVehicle(requestedType?: VehicleType): void {
+    const type = requestedType ?? this.lastSummonType;
+    this.lastSummonType = type;
+    if (this.vehicleAnim) {
+      this.showToast('Đang lên/xuống xe', 'Chờ hoạt cảnh hoàn tất rồi gọi xe', 'info');
       return;
     }
-    const sx = this.playerX + Math.cos(this.playerHeading) * 4.5;
-    const sz = this.playerZ - Math.sin(this.playerHeading) * 4.5;
-    if (this.isInsideBuilding(sx, sz, 2.2)) {
-      this.showToast('Không đủ chỗ gọi xe', 'Hãy ra ngoài mặt đường lớn', 'warn');
+    if (this.playerVehicle && this.playerVehicle.type === type && !requestedType) {
+      this.showToast('Đang lái xe này rồi', 'Nhấn F để xuống xe trước khi gọi', 'info');
       return;
     }
-    heroCar.x = sx;
-    heroCar.z = sz;
-    heroCar.y = 0.04;
-    heroCar.heading = this.playerHeading;
-    heroCar.speed = 0;
-    heroCar.lateralVel = 0;
-    heroCar.health = heroCar.maxHealth;
-    heroCar.destroyed = false;
+    const spec = VEHICLE_SPECS[type];
+    const isBoat = isWatercraftType(type);
+
+    // Find safe spawn position (Bến Bạch Đằng dock for boats, near player for land vehicles)
+    let sx = this.playerX + Math.cos(this.playerHeading) * 5.2;
+    let sz = this.playerZ - Math.sin(this.playerHeading) * 5.2;
+    let heading = this.playerHeading;
+
+    if (isBoat) {
+      sx = type === 'yacht' ? 210 : 201;
+      sz = THREE.MathUtils.clamp(this.playerZ, -95, 95);
+      heading = 0;
+    } else {
+      const candidates: Array<[number, number]> = [
+        [this.playerX + Math.cos(this.playerHeading) * 5.2, this.playerZ - Math.sin(this.playerHeading) * 5.2],
+        [this.playerX - Math.cos(this.playerHeading) * 5.2, this.playerZ + Math.sin(this.playerHeading) * 5.2],
+        [this.playerX - Math.sin(this.playerHeading) * 6.0, this.playerZ - Math.cos(this.playerHeading) * 6.0],
+        [this.playerX + Math.sin(this.playerHeading) * 6.0, this.playerZ + Math.cos(this.playerHeading) * 6.0],
+      ];
+      let found = false;
+      for (const [cx, cz] of candidates) {
+        if (!this.isInsideBuilding(cx, cz, Math.max(1.8, spec.width * 0.65))) {
+          sx = cx;
+          sz = cz;
+          found = true;
+          break;
+        }
+      }
+      if (!found) {
+        this.showToast('Không đủ chỗ gọi xe', 'Hãy bước ra mặt đường thoáng hơn', 'warn');
+        return;
+      }
+    }
+
+    // Reuse an existing parked matching vehicle if possible (except hero index 0 mismatch)
+    let target = this.vehicles.find(
+      (v) => v.type === type && v.isParked && v !== this.playerVehicle && !v.destroyed
+    );
+    if (!target) {
+      target = this.spawnVehicle(
+        type,
+        sx,
+        sz,
+        heading,
+        spec.defaultColor,
+        type === 'police',
+        false,
+        type === 'taxi'
+      );
+    }
+    target.x = sx;
+    target.z = sz;
+    target.y = isBoat ? this.city.getWaterSurfaceY(sx, sz, this.elapsed) : 0.04;
+    target.vy = 0;
+    target.heading = heading;
+    target.speed = 0;
+    target.lateralVel = 0;
+    target.health = target.maxHealth;
+    target.destroyed = false;
+    target.isParked = true;
+    target.leftDoorTarget = hasCarDoors(type) ? 0.42 : 0;
+    target.rightDoorTarget = 0;
+    target.rig.group.position.set(sx, target.y, sz);
+    target.rig.group.rotation.y = heading;
+
     this.audio.playHorn();
-    this.showToast('Cheetah GT đã tới!', 'Nhấn F để lên xe ngay', 'info');
+    this.showToast(
+      `${spec.name} đã tới!`,
+      isBoat ? 'Đã neo tại Bến Bạch Đằng · Bơi hoặc ra bờ sông nhấn F' : 'Nhấn F để mở cửa lên xe',
+      'info'
+    );
     this.emitHud();
   }
 
@@ -2003,96 +2529,113 @@ export class ViceGameEngine {
 
     if (mode === 'sunset') {
       this.scene.background = new THREE.Color(0xb0536d);
-      this.sunLight.color.setHex(0xffb26b);
-      this.sunLight.intensity = 1.6;
+      this.sunLight.color.setHex(0xffbd72);
+      this.sunLight.intensity = 2.05;
       this.sunLight.position.set(165, 62, -105);
-      this.hemiLight.color.setHex(0xff9e92);
-      this.hemiLight.groundColor.setHex(0x2f223f);
-      this.hemiLight.intensity = 0.38;
-      this.fillLight.color.setHex(0x5ec6ff);
-      this.fillLight.intensity = 0.28;
+      this.hemiLight.color.setHex(0xffb49f);
+      this.hemiLight.groundColor.setHex(0x31244d);
+      this.hemiLight.intensity = 0.52;
+      this.fillLight.color.setHex(0x56ccf2);
+      this.fillLight.intensity = 0.44;
       this.sunDisc.visible = true;
-      (this.sunDisc.material as THREE.MeshBasicMaterial).color.setHex(0xffc970);
-      this.city.oceanMat.color.setHex(0x0f4d6b);
+      (this.sunDisc.material as THREE.MeshBasicMaterial).color.setHex(0xffcf7a);
+      this.sunHalo.visible = true;
+      (this.sunHalo.material as THREE.SpriteMaterial).color.setHex(0xff925c);
+      (this.sunHalo.material as THREE.SpriteMaterial).opacity = 0.84;
+      this.sunHalo.scale.set(320, 320, 1);
+      (this.dustMotes.material as THREE.PointsMaterial).color.setHex(0xffcf94);
+      (this.dustMotes.material as THREE.PointsMaterial).opacity = 0.48;
+      this.city.oceanMat.color.setHex(0x0f5678);
       this.city.oceanUniforms.uSunDir.value.set(0.82, 0.34, -0.45).normalize();
-      this.city.oceanUniforms.uSunColor.value.setHex(0xffc970);
-      this.city.oceanUniforms.uShallowColor.value.setHex(0x1f8da0);
-      this.city.oceanUniforms.uDeepColor.value.setHex(0x0d3654);
-      this.city.oceanUniforms.uSkyTint.value.setHex(0xff9a8b);
-      this.setEmissiveLevel(0.72, 1.75, 1.8, 38);
+      this.city.oceanUniforms.uSunColor.value.setHex(0xffd27d);
+      this.city.oceanUniforms.uShallowColor.value.setHex(0x1da8ba);
+      this.city.oceanUniforms.uDeepColor.value.setHex(0x0f3b62);
+      this.city.oceanUniforms.uSkyTint.value.setHex(0xff9890);
+      this.setEmissiveLevel(0.82, 1.95, 2.0, 42);
       if (this.bloomPass) {
-        this.bloomPass.threshold = 1.25;
-        this.bloomPass.strength = 0.24;
-        this.bloomPass.radius = 0.38;
+        this.bloomPass.threshold = 1.16;
+        this.bloomPass.strength = 0.28;
+        this.bloomPass.radius = 0.42;
       }
-      this.renderer.toneMappingExposure = 0.98;
+      this.renderer.toneMappingExposure = 1.1;
       for (const c of this.city.clouds) {
         c.mesh.visible = true;
         c.mesh.children.forEach((p) => {
-          ((p as THREE.Mesh).material as THREE.MeshBasicMaterial).color.setHex(0xffb39e);
-          ((p as THREE.Mesh).material as THREE.MeshBasicMaterial).opacity = 0.32;
+          ((p as THREE.Mesh).material as THREE.MeshBasicMaterial).color.setHex(0xffb5a3);
+          ((p as THREE.Mesh).material as THREE.MeshBasicMaterial).opacity = 0.36;
         });
       }
     } else if (mode === 'day') {
-      this.scene.background = new THREE.Color(0x4b9be0);
-      this.sunLight.color.setHex(0xfff2d4);
-      this.sunLight.intensity = 1.68;
+      this.scene.background = new THREE.Color(0x429ce8);
+      this.sunLight.color.setHex(0xfff4db);
+      this.sunLight.intensity = 1.92;
       this.sunLight.position.set(130, 165, -75);
-      this.hemiLight.color.setHex(0x8cc8ff);
-      this.hemiLight.groundColor.setHex(0x594e3f);
-      this.hemiLight.intensity = 0.48;
-      this.fillLight.color.setHex(0x9fd4ff);
-      this.fillLight.intensity = 0.26;
+      this.hemiLight.color.setHex(0x9bd4ff);
+      this.hemiLight.groundColor.setHex(0x524c46);
+      this.hemiLight.intensity = 0.62;
+      this.fillLight.color.setHex(0x8bd8ff);
+      this.fillLight.intensity = 0.38;
       this.sunDisc.visible = false;
-      this.city.oceanMat.color.setHex(0x0a6d8a);
+      this.sunHalo.visible = true;
+      (this.sunHalo.material as THREE.SpriteMaterial).color.setHex(0xfff6d9);
+      (this.sunHalo.material as THREE.SpriteMaterial).opacity = 0.54;
+      this.sunHalo.scale.set(240, 240, 1);
+      (this.dustMotes.material as THREE.PointsMaterial).color.setHex(0xfff7dc);
+      (this.dustMotes.material as THREE.PointsMaterial).opacity = 0.32;
+      this.city.oceanMat.color.setHex(0x0a7b9c);
       this.city.oceanUniforms.uSunDir.value.set(0.55, 0.72, -0.35).normalize();
-      this.city.oceanUniforms.uSunColor.value.setHex(0xfff5d6);
-      this.city.oceanUniforms.uShallowColor.value.setHex(0x18b4c4);
-      this.city.oceanUniforms.uDeepColor.value.setHex(0x094862);
-      this.city.oceanUniforms.uSkyTint.value.setHex(0x88d0ff);
-      this.setEmissiveLevel(0.04, 0.22, 0.14, 0);
+      this.city.oceanUniforms.uSunColor.value.setHex(0xfff8df);
+      this.city.oceanUniforms.uShallowColor.value.setHex(0x18cbd6);
+      this.city.oceanUniforms.uDeepColor.value.setHex(0x085170);
+      this.city.oceanUniforms.uSkyTint.value.setHex(0x8ad8ff);
+      this.setEmissiveLevel(0.06, 0.32, 0.16, 0);
       if (this.bloomPass) {
-        this.bloomPass.threshold = 2.4;
-        this.bloomPass.strength = 0.03;
-        this.bloomPass.radius = 0.24;
+        this.bloomPass.threshold = 2.05;
+        this.bloomPass.strength = 0.06;
+        this.bloomPass.radius = 0.28;
       }
-      this.renderer.toneMappingExposure = 0.92;
+      this.renderer.toneMappingExposure = 1.02;
       for (const c of this.city.clouds) {
         c.mesh.visible = true;
         c.mesh.children.forEach((p) => {
-          ((p as THREE.Mesh).material as THREE.MeshBasicMaterial).color.setHex(0xeef5fc);
-          ((p as THREE.Mesh).material as THREE.MeshBasicMaterial).opacity = 0.42;
+          ((p as THREE.Mesh).material as THREE.MeshBasicMaterial).color.setHex(0xf4f9ff);
+          ((p as THREE.Mesh).material as THREE.MeshBasicMaterial).opacity = 0.46;
         });
       }
     } else {
-      this.scene.background = new THREE.Color(0x0b0a1d);
-      this.sunLight.color.setHex(0x8fa2ff);
-      this.sunLight.intensity = 0.65;
+      this.scene.background = new THREE.Color(0x0b0a22);
+      this.sunLight.color.setHex(0x98afff);
+      this.sunLight.intensity = 0.78;
       this.sunLight.position.set(-120, 140, 80);
-      this.hemiLight.color.setHex(0x2d225e);
-      this.hemiLight.groundColor.setHex(0x100c1f);
-      this.hemiLight.intensity = 0.34;
+      this.hemiLight.color.setHex(0x3a2a75);
+      this.hemiLight.groundColor.setHex(0x120e26);
+      this.hemiLight.intensity = 0.46;
       this.fillLight.color.setHex(0xff4da6);
-      this.fillLight.intensity = 0.34;
+      this.fillLight.intensity = 0.48;
       this.sunDisc.visible = true;
-      (this.sunDisc.material as THREE.MeshBasicMaterial).color.setHex(0xc9d7f5);
-      this.city.oceanMat.color.setHex(0x061b30);
+      (this.sunDisc.material as THREE.MeshBasicMaterial).color.setHex(0xd4e2ff);
+      this.sunHalo.visible = true;
+      (this.sunHalo.material as THREE.SpriteMaterial).color.setHex(0x9bb5ff);
+      (this.sunHalo.material as THREE.SpriteMaterial).opacity = 0.44;
+      this.sunHalo.scale.set(190, 190, 1);
+      this.city.oceanMat.color.setHex(0x07233f);
       this.city.oceanUniforms.uSunDir.value.set(-0.55, 0.52, 0.45).normalize();
-      this.city.oceanUniforms.uSunColor.value.setHex(0xc4d8ff);
-      this.city.oceanUniforms.uShallowColor.value.setHex(0x0d3c5c);
-      this.city.oceanUniforms.uDeepColor.value.setHex(0x041224);
-      this.city.oceanUniforms.uSkyTint.value.setHex(0x3a2a6b);
-      this.setEmissiveLevel(1.55, 2.35, 2.4, 64);
+      this.city.oceanUniforms.uSunColor.value.setHex(0xcfe2ff);
+      this.city.oceanUniforms.uShallowColor.value.setHex(0x104c75);
+      this.city.oceanUniforms.uDeepColor.value.setHex(0x05172e);
+      this.city.oceanUniforms.uSkyTint.value.setHex(0x4c3491);
+      this.setEmissiveLevel(1.75, 2.55, 2.6, 72);
       if (this.bloomPass) {
-        this.bloomPass.threshold = 1.02;
-        this.bloomPass.strength = 0.38;
-        this.bloomPass.radius = 0.44;
+        this.bloomPass.threshold = 0.96;
+        this.bloomPass.strength = 0.42;
+        this.bloomPass.radius = 0.46;
       }
-      this.renderer.toneMappingExposure = 1.04;
+      this.renderer.toneMappingExposure = 1.14;
       for (const c of this.city.clouds) c.mesh.visible = false;
     }
 
     this.applyFogForCurrentTime();
+    this.updateNeonPoolsAndWetness(1.0);
     for (const v of this.vehicles) this.updateVehicleLightsForTime(v.rig);
     this.emitHud();
   }
@@ -2149,6 +2692,19 @@ export class ViceGameEngine {
     this.clearMissionEnemies();
 
     this.playerVehicle = null;
+    if (this.vehicleAnim) {
+      this.vehicleAnim.vehicle.leftDoorTarget = 0;
+      this.vehicleAnim.vehicle.rightDoorTarget = 0;
+      this.vehicleAnim.vehicle.aiHijackHold = false;
+      if (this.vehicleAnim.draggedDriverRig) {
+        this.vehicleAnim.draggedDriverRig.group.removeFromParent();
+      }
+      this.vehicleAnim = null;
+    }
+    for (const ed of this.ejectedDrivers) {
+      ed.rig.group.removeFromParent();
+    }
+    this.ejectedDrivers = [];
     this.isAiming = false;
     this.lockedTarget = null;
     this.punchTimer = 0;
@@ -2383,7 +2939,11 @@ export class ViceGameEngine {
         v.deployCooldown = 2;
       }
     }
-    if (this.chopper) this.chopper.group.visible = false;
+    if (this.chopper) {
+      this.chopper.group.visible = false;
+      this.chopper.sniperLaser.visible = false;
+      this.resetChopperState();
+    }
     for (const rb of this.roadblocks) {
       this.scene.remove(rb.rig.group);
     }
@@ -2578,84 +3138,673 @@ export class ViceGameEngine {
     return best;
   }
 
+  private getDoorWorldPoint(
+    v: VehicleEntity,
+    side: -1 | 1,
+    outwardExtra = 0.78,
+    zOffset = 0
+  ): [number, number] {
+    const spec = VEHICLE_SPECS[v.type];
+    const localX = side * (spec.width * 0.5 + outwardExtra);
+    const localZ = v.rig.driverSeat.z + zOffset;
+    const cosH = Math.cos(v.heading);
+    const sinH = Math.sin(v.heading);
+    return [v.x + localX * cosH + localZ * sinH, v.z - localX * sinH + localZ * cosH];
+  }
+
+  private spawnEjectedDriver(
+    v: VehicleEntity,
+    side: -1 | 1,
+    existingRig?: CharacterRig,
+    roleOverride?: 'civilian' | 'cop' | 'swat' | 'guard',
+    originOverride?: [number, number, number]
+  ): void {
+    const rig = existingRig ?? v.driverRig;
+    if (!rig) return;
+    if (!existingRig) v.driverRig = undefined;
+    const role = roleOverride ?? v.driverRole ?? 'civilian';
+    const [defaultDx, defaultDz] = this.getDoorWorldPoint(v, side, 0.85, 0.05);
+    const dx = originOverride ? originOverride[0] : defaultDx;
+    const dy = originOverride ? originOverride[1] : v.y + 0.65;
+    const dz = originOverride ? originOverride[2] : defaultDz;
+    // Left door outward vector (side = -1 -> car's left -X) and forward vector (-Z local)
+    const outX = side * Math.cos(v.heading);
+    const outZ = -side * Math.sin(v.heading);
+    const fwdX = -Math.sin(v.heading);
+    const fwdZ = -Math.cos(v.heading);
+    const inWater = isWatercraftType(v.type);
+    const groundY = inWater
+      ? this.city.getWaterSurfaceY(dx, dz, this.elapsed)
+      : this.city.getGroundHeight(dx, dz).y;
+
+    this.scene.add(rig.group);
+    rig.group.visible = true;
+    rig.group.scale.setScalar(1);
+    rig.group.rotation.order = 'YXZ';
+    const launchHeading = Math.atan2(outX, outZ);
+    rig.group.position.set(dx, Math.max(groundY + 0.35, dy), dz);
+    rig.group.rotation.set(-0.32, launchHeading, 0);
+    if (rig.torsoGroup) rig.torsoGroup.rotation.set(0, 0, 0);
+    if (rig.shadowMesh) rig.shadowMesh.visible = !inWater;
+    if (rig.weaponMesh) rig.weaponMesh.visible = false;
+
+    // Throw driver straight outward past the open doorway gap slightly rearward so they tumble IN FULL CAMERA VIEW!
+    const launchSpeedOut = inWater ? 5.2 : 3.7;
+    const launchSpeedRear = inWater ? -0.4 : -0.65;
+    this.ejectedDrivers.push({
+      rig,
+      x: dx,
+      y: Math.max(groundY + 0.38, dy),
+      z: dz,
+      vx: outX * launchSpeedOut + fwdX * launchSpeedRear + (Math.random() - 0.5) * 0.35,
+      vy: inWater ? 3.1 : 2.65,
+      vz: outZ * launchSpeedOut + fwdZ * launchSpeedRear + (Math.random() - 0.5) * 0.35,
+      heading: launchHeading,
+      pitch: -0.32,
+      roll: 0,
+      bounced: false,
+      timer: 0,
+      phase: 'air',
+      role,
+      inWater,
+    });
+  }
+
+  private updateEjectedDrivers(dt: number): void {
+    for (let i = this.ejectedDrivers.length - 1; i >= 0; i--) {
+      const ed = this.ejectedDrivers[i];
+      ed.timer += dt;
+
+      if (ed.phase === 'air') {
+        ed.vy -= 13.8 * dt;
+        ed.x += ed.vx * dt;
+        ed.z += ed.vz * dt;
+        ed.y += ed.vy * dt;
+        ed.vx *= Math.pow(0.42, dt);
+        ed.vz *= Math.pow(0.42, dt);
+        // Dramatic backward tumble flat onto back (pitch -PI/2 using YXZ order)
+        ed.pitch = THREE.MathUtils.lerp(ed.pitch, -1.52, Math.min(1, dt * 6.5));
+        ed.roll = THREE.MathUtils.lerp(ed.roll, 0.16, Math.min(1, dt * 4.5));
+
+        const gRes = this.resolveBuildingCollision(ed.x, ed.z, 0.45, true, ed.y);
+        ed.x = gRes.x;
+        ed.z = gRes.z;
+        const floorY = ed.inWater
+          ? this.city.getWaterSurfaceY(ed.x, ed.z, this.elapsed) - 0.25
+          : this.city.getGroundHeight(ed.x, ed.z).y + 0.24;
+        if (ed.y <= floorY) {
+          ed.y = floorY;
+          if (!ed.inWater && !ed.bounced) {
+            ed.bounced = true;
+            ed.vy = 1.65;
+            ed.vx *= 0.65;
+            ed.vz *= 0.65;
+            this.spawnParticle(ed.x, floorY + 0.08, ed.z, 0xd6dce5, 0, 1.3, 0, 0.55, 0.48, 0.72);
+            this.spawnParticle(ed.x + 0.3, floorY + 0.05, ed.z - 0.2, 0xcbd5e1, 0.6, 0.9, -0.4, 0.42, 0.35, 0.6);
+          } else {
+            if (ed.inWater) {
+              this.spawnParticle(ed.x, floorY + 0.55, ed.z, 0xbef6ff, 0, 2.8, 0, 0.5, 0.65, 0.9);
+            } else {
+              this.spawnParticle(ed.x, floorY + 0.06, ed.z, 0xcbd5e1, 0, 1.0, 0, 0.4, 0.35, 0.6);
+            }
+            ed.vy = 0;
+            ed.phase = 'stunned';
+            ed.timer = 0;
+          }
+        }
+        ed.rig.leftArm.rotation.set(-2.25, 0, -0.55);
+        ed.rig.rightArm.rotation.set(-2.05, 0, 0.55);
+        ed.rig.leftLeg.rotation.set(0.45, 0, -0.22);
+        ed.rig.rightLeg.rotation.set(-0.3, 0, 0.22);
+      } else if (ed.phase === 'stunned') {
+        ed.x += ed.vx * dt;
+        ed.z += ed.vz * dt;
+        ed.vx *= Math.pow(0.08, dt);
+        ed.vz *= Math.pow(0.08, dt);
+        const floorY = ed.inWater
+          ? this.city.getWaterSurfaceY(ed.x, ed.z, this.elapsed) - 0.25
+          : this.city.getGroundHeight(ed.x, ed.z).y + 0.24;
+        ed.y = floorY;
+        // Slight groggy arm twitch while lying on the road
+        const twitch = Math.sin(ed.timer * 7) * 0.12;
+        ed.rig.leftArm.rotation.set(-2.0 + twitch, 0, -0.48);
+        ed.rig.rightArm.rotation.set(-1.85 - twitch, 0, 0.48);
+        if (ed.timer >= (ed.inWater ? 0.65 : 1.55)) {
+          ed.phase = 'standup';
+          ed.timer = 0;
+        }
+      } else if (ed.phase === 'standup') {
+        const p = Math.min(1, ed.timer / 0.58);
+        const s = p * p * (3 - 2 * p);
+        const groundY = ed.inWater
+          ? this.city.getWaterSurfaceY(ed.x, ed.z, this.elapsed) - 0.25
+          : this.city.getGroundHeight(ed.x, ed.z).y;
+        ed.y = THREE.MathUtils.lerp(groundY + 0.24, groundY, s);
+        ed.pitch = THREE.MathUtils.lerp(-1.52, 0, s);
+        ed.roll = THREE.MathUtils.lerp(0.16, 0, s);
+        ed.rig.leftArm.rotation.set(THREE.MathUtils.lerp(-2.0, 0, s), 0, 0);
+        ed.rig.rightArm.rotation.set(THREE.MathUtils.lerp(-1.85, 0, s), 0, 0);
+        ed.rig.leftLeg.rotation.set(0, 0, 0);
+        ed.rig.rightLeg.rotation.set(0, 0, 0);
+        if (p >= 1) {
+          ed.phase = 'flee';
+          ed.timer = 0;
+        }
+      } else {
+        // Scramble away from the stolen vehicle!
+        const fleeAngle = Math.atan2(ed.x - this.playerX, ed.z - this.playerZ);
+        ed.heading = fleeAngle;
+        const spd = ed.inWater ? 2.2 : 5.4;
+        ed.x += Math.sin(fleeAngle) * spd * dt;
+        ed.z += Math.cos(fleeAngle) * spd * dt;
+        const gRes = this.resolveBuildingCollision(ed.x, ed.z, 0.45, true, ed.y);
+        ed.x = gRes.x;
+        ed.z = gRes.z;
+        ed.y = ed.inWater
+          ? this.city.getWaterSurfaceY(ed.x, ed.z, this.elapsed) - 0.25
+          : this.city.getGroundHeight(ed.x, ed.z).y;
+        const sw = Math.sin(ed.timer * 13) * 0.8;
+        ed.rig.leftLeg.rotation.x = sw;
+        ed.rig.rightLeg.rotation.x = -sw;
+        ed.rig.leftArm.rotation.x = -sw * 0.85;
+        ed.rig.rightArm.rotation.x = sw * 0.85;
+        if (ed.timer > 9.0 || Math.hypot(ed.x - this.playerX, ed.z - this.playerZ) > 64) {
+          ed.rig.group.removeFromParent();
+          this.ejectedDrivers.splice(i, 1);
+          continue;
+        }
+      }
+
+      ed.rig.group.rotation.order = 'YXZ';
+      ed.rig.group.position.set(ed.x, ed.y, ed.z);
+      ed.rig.group.rotation.set(ed.pitch, ed.heading, ed.roll);
+    }
+  }
+
+  private updateVehicleAnim(dt: number): boolean {
+    const a = this.vehicleAnim;
+    if (!a) return false;
+    const v = a.vehicle;
+    a.timer += dt;
+
+    // Keep vehicle firmly braked & paused while door/carjacking plays out
+    v.aiHijackHold = true;
+    v.speed = THREE.MathUtils.damp(v.speed, 0, 10, dt);
+    v.lateralVel = THREE.MathUtils.damp(v.lateralVel, 0, 10, dt);
+
+    const doorStandZ = a.hasDoors ? 0.34 : 0;
+    const [doorX, doorZ] = this.getDoorWorldPoint(v, a.doorSide, 0.82, doorStandZ);
+    const [seatWorldX, seatWorldZ] = this.getDoorWorldPoint(v, a.doorSide, -VEHICLE_SPECS[v.type].width * 0.5 + Math.abs(v.rig.driverSeat.x), 0);
+    const seatWorldY = v.y + Math.max(0.05, v.rig.driverSeat.y);
+    const faceCarHeading = Math.atan2(-(v.x - doorX), -(v.z - doorZ));
+    const groundAtDoor = isWatercraftType(v.type)
+      ? this.city.getWaterSurfaceY(doorX, doorZ, this.elapsed) - 0.1
+      : this.city.getGroundHeight(doorX, doorZ).y;
+
+    if (a.mode === 'enter') {
+      if (a.phase === 'approaching') {
+        const p = Math.min(1, a.timer / a.duration);
+        const s = p * p * (3 - 2 * p);
+        this.playerX = THREE.MathUtils.lerp(a.startX, doorX, s);
+        this.playerZ = THREE.MathUtils.lerp(a.startZ, doorZ, s);
+        this.playerY = THREE.MathUtils.lerp(a.startY, groundAtDoor, s);
+        this.playerHeading = Math.atan2(-(doorX - a.startX), -(doorZ - a.startZ));
+        if (Math.hypot(doorX - a.startX, doorZ - a.startZ) < 0.25) {
+          this.playerHeading = faceCarHeading;
+        }
+        const sw = Math.sin(this.elapsed * 15) * 0.72;
+        this.playerRig.leftLeg.rotation.x = sw;
+        this.playerRig.rightLeg.rotation.x = -sw;
+        this.playerRig.leftArm.rotation.x = -sw * 0.6;
+        this.playerRig.rightArm.rotation.x = sw * 0.6;
+        this.playerRig.group.position.set(this.playerX, this.playerY, this.playerZ);
+        this.playerRig.group.rotation.set(0, this.playerHeading, 0);
+
+        if (p >= 1) {
+          a.timer = 0;
+          if (a.hasDoors) {
+            a.phase = 'opening_door';
+            a.duration = 0.54;
+            if (a.doorSide < 0) v.leftDoorTarget = a.isCarjack ? 1.34 : 1.24;
+            else v.rightDoorTarget = 1.24;
+            this.audio.playDoorOpen();
+          } else if (a.isCarjack) {
+            a.phase = 'pulling_driver';
+            a.duration = 0.96;
+          } else {
+            a.phase = 'entering';
+            a.duration = 0.44;
+            a.startX = this.playerX;
+            a.startY = this.playerY;
+            a.startZ = this.playerZ;
+          }
+        }
+      } else if (a.phase === 'opening_door') {
+        const p = Math.min(1, a.timer / a.duration);
+        const reach = Math.sin(Math.min(1, p * 1.15) * Math.PI * 0.5);
+        // Right hand grasps door handle and swings door wide open!
+        this.playerRig.rightArm.rotation.set(-1.45 * reach, 0, -0.22 - reach * 0.35);
+        this.playerRig.leftArm.rotation.set(-0.42 * reach, 0, 0.18);
+        this.playerRig.leftLeg.rotation.set(0, 0, 0);
+        this.playerRig.rightLeg.rotation.set(0, 0, 0);
+        if (this.playerRig.torsoGroup) {
+          this.playerRig.torsoGroup.rotation.y = -0.28 * p;
+          this.playerRig.torsoGroup.rotation.x = 0.14 * reach;
+        }
+        // Subtle half-step back as the door swings out past you
+        const stepBack = Math.sin(p * Math.PI * 0.5) * 0.18;
+        this.playerX = doorX - Math.cos(v.heading) * stepBack;
+        this.playerZ = doorZ + Math.sin(v.heading) * stepBack;
+        this.playerY = groundAtDoor;
+        this.playerHeading = faceCarHeading;
+        this.playerRig.group.position.set(this.playerX, this.playerY, this.playerZ);
+        this.playerRig.group.rotation.set(0, this.playerHeading, 0);
+
+        if (p >= 1) {
+          if (this.playerRig.torsoGroup) this.playerRig.torsoGroup.rotation.set(0, 0, 0);
+          a.timer = 0;
+          a.startX = this.playerX;
+          a.startY = this.playerY;
+          a.startZ = this.playerZ;
+          if (a.isCarjack) {
+            a.phase = 'pulling_driver';
+            a.duration = 1.18;
+          } else {
+            a.phase = 'entering';
+            a.duration = 0.62;
+          }
+        }
+      } else if (a.phase === 'pulling_driver') {
+        const p = Math.min(1, a.timer / a.duration);
+        const dragEnd = 0.46;
+
+        // Re-parent live NPC driver to scene on frame 0 so we physically DRAG them out in full view!
+        if (!a.draggedDriverRig && !a.ejectedTriggered && v.driverRig) {
+          const dr = v.driverRig;
+          v.driverRig = undefined;
+          const worldPos = new THREE.Vector3();
+          dr.group.getWorldPosition(worldPos);
+          this.scene.add(dr.group);
+          dr.group.visible = true;
+          dr.group.scale.setScalar(1);
+          dr.group.rotation.order = 'YXZ';
+          dr.group.position.copy(worldPos);
+          if (dr.weaponMesh) dr.weaponMesh.visible = false;
+          if (dr.shadowMesh) dr.shadowMesh.visible = false;
+          a.draggedDriverRig = dr;
+          a.draggedDriverRole = v.driverRole ?? 'civilian';
+          a.draggedDriverStart = [worldPos.x, worldPos.y, worldPos.z];
+        }
+
+        if (a.timer < dragEnd) {
+          // Stage 1: Player leans into open cabin, grabs driver collar & yanks them sideways out!
+          const dp = a.timer / dragEnd;
+          const ds = dp * dp * (3 - 2 * dp);
+          if (this.playerRig.torsoGroup) {
+            this.playerRig.torsoGroup.rotation.x = THREE.MathUtils.lerp(0.55, -0.22, ds);
+            this.playerRig.torsoGroup.rotation.y = THREE.MathUtils.lerp(0.18, -0.32, ds);
+          }
+          this.playerRig.leftArm.rotation.set(-1.65, 0, 0.25);
+          this.playerRig.rightArm.rotation.set(-1.65, 0, -0.25);
+          this.playerRig.leftLeg.rotation.x = -0.22 * (1 - ds);
+          this.playerRig.rightLeg.rotation.x = 0.22 * (1 - ds);
+          const leanX = THREE.MathUtils.lerp(doorX + Math.cos(v.heading) * 0.28, doorX - Math.cos(v.heading) * 0.24, ds);
+          const leanZ = THREE.MathUtils.lerp(doorZ - Math.sin(v.heading) * 0.28, doorZ + Math.sin(v.heading) * 0.24, ds);
+          this.playerX = leanX;
+          this.playerZ = leanZ;
+          this.playerY = groundAtDoor;
+          this.playerHeading = faceCarHeading;
+          this.playerRig.group.position.set(this.playerX, this.playerY, this.playerZ);
+          this.playerRig.group.rotation.set(0, this.playerHeading, 0);
+
+          if (a.draggedDriverRig && a.draggedDriverStart) {
+            const [sx, sy, sz] = a.draggedDriverStart;
+            const [pullOutX, pullOutZ] = this.getDoorWorldPoint(v, a.doorSide, 0.92, -0.02);
+            const curX = THREE.MathUtils.lerp(sx, pullOutX, ds);
+            const curY = THREE.MathUtils.lerp(sy, groundAtDoor + 0.52, ds);
+            const curZ = THREE.MathUtils.lerp(sz, pullOutZ, ds);
+            const outH = Math.atan2(a.doorSide * Math.cos(v.heading), -a.doorSide * Math.sin(v.heading));
+            a.draggedDriverRig.group.position.set(curX, curY, curZ);
+            a.draggedDriverRig.group.rotation.set(-0.35 * ds, THREE.MathUtils.lerp(v.heading, outH, ds), 0);
+            a.draggedDriverRig.leftArm.rotation.set(-1.9 - Math.sin(dp * 16) * 0.35, 0, -0.4);
+            a.draggedDriverRig.rightArm.rotation.set(-1.9 + Math.sin(dp * 16) * 0.35, 0, 0.4);
+            a.draggedDriverRig.leftLeg.rotation.set(0.75 * (1 - ds), 0, -0.15);
+            a.draggedDriverRig.rightLeg.rotation.set(0.6 * (1 - ds), 0, 0.15);
+          }
+        } else {
+          // Stage 2: Shove & toss the driver tumbling across the asphalt right inside the camera frame!
+          if (!a.ejectedTriggered) {
+            a.ejectedTriggered = true;
+            this.audio.playCarjackScuffle();
+            const [pullOutX, pullOutZ] = this.getDoorWorldPoint(v, a.doorSide, 1.05, -0.04);
+            this.spawnEjectedDriver(
+              v,
+              a.doorSide,
+              a.draggedDriverRig,
+              a.draggedDriverRole,
+              [pullOutX, groundAtDoor + 0.58, pullOutZ]
+            );
+            a.draggedDriverRig = undefined;
+            if (v.isPolice) this.addWantedHeat(65);
+            else if (v.type === 'ambulance') this.addWantedHeat(45);
+            else if (!isWatercraftType(v.type) && v.id > 5) this.addWantedHeat(36);
+            this.cameraShake = Math.max(this.cameraShake, 0.26);
+          }
+          const fp = (a.timer - dragEnd) / Math.max(0.01, a.duration - dragEnd);
+          const settle = Math.sin(Math.min(1, fp * 1.4) * Math.PI);
+          if (this.playerRig.torsoGroup) {
+            this.playerRig.torsoGroup.rotation.x = -0.12 * settle;
+            this.playerRig.torsoGroup.rotation.y = THREE.MathUtils.lerp(-0.32, 0, fp);
+          }
+          this.playerRig.leftArm.rotation.set(THREE.MathUtils.lerp(-1.6, -0.3, fp), 0, 0.18);
+          this.playerRig.rightArm.rotation.set(THREE.MathUtils.lerp(-1.6, -0.3, fp), 0, -0.18);
+          this.playerRig.leftLeg.rotation.set(0, 0, 0);
+          this.playerRig.rightLeg.rotation.set(0, 0, 0);
+          const watchX = THREE.MathUtils.lerp(doorX - Math.cos(v.heading) * 0.24, doorX, fp);
+          const watchZ = THREE.MathUtils.lerp(doorZ + Math.sin(v.heading) * 0.24, doorZ, fp);
+          this.playerX = watchX;
+          this.playerZ = watchZ;
+          this.playerY = groundAtDoor;
+          this.playerHeading = THREE.MathUtils.lerp(faceCarHeading - 0.35, faceCarHeading, fp);
+          this.playerRig.group.position.set(this.playerX, this.playerY, this.playerZ);
+          this.playerRig.group.rotation.set(0, this.playerHeading, 0);
+        }
+
+        if (p >= 1) {
+          if (this.playerRig.torsoGroup) this.playerRig.torsoGroup.rotation.set(0, 0, 0);
+          a.phase = 'entering';
+          a.timer = 0;
+          a.duration = 0.62;
+          a.startX = this.playerX;
+          a.startY = this.playerY;
+          a.startZ = this.playerZ;
+        }
+      } else if (a.phase === 'entering') {
+        const p = Math.min(1, a.timer / a.duration);
+        const s = p * p * (3 - 2 * p);
+        this.playerX = THREE.MathUtils.lerp(a.startX, seatWorldX, s);
+        this.playerZ = THREE.MathUtils.lerp(a.startZ, seatWorldZ, s);
+        this.playerY = THREE.MathUtils.lerp(a.startY, seatWorldY, s) + (a.isBike ? Math.sin(p * Math.PI) * 0.5 : 0);
+        const targetH = v.heading;
+        const diffH = normalizeAngle(targetH - faceCarHeading);
+        this.playerHeading = normalizeAngle(faceCarHeading + diffH * Math.pow(p, 0.7));
+        const stepSw = Math.sin(p * Math.PI * 2) * 0.6;
+        this.playerRig.leftLeg.rotation.x = THREE.MathUtils.lerp(stepSw, -1.25, p);
+        this.playerRig.rightLeg.rotation.x = THREE.MathUtils.lerp(-stepSw, -1.25, p);
+        this.playerRig.leftArm.rotation.x = THREE.MathUtils.lerp(-0.4, -0.9, p);
+        this.playerRig.rightArm.rotation.x = THREE.MathUtils.lerp(-0.4, -0.9, p);
+        if (this.playerRig.torsoGroup) {
+          this.playerRig.torsoGroup.rotation.x = a.hasDoors ? Math.sin(p * Math.PI) * 0.48 : Math.sin(p * Math.PI) * 0.2;
+        }
+        this.playerRig.group.position.set(this.playerX, this.playerY, this.playerZ);
+        this.playerRig.group.rotation.set(0, this.playerHeading, 0);
+
+        if (p >= 1) {
+          if (this.playerRig.torsoGroup) this.playerRig.torsoGroup.rotation.set(0, 0, 0);
+          v.driverAlive = false;
+          v.driverDeadSwerve = 0;
+          v.isParked = false;
+          this.isSwimming = false;
+          this.waterFlooded = false;
+          this.floodedToastShown = false;
+          this.playerVehicle = v;
+          this.mountCharacterInSeat(this.playerRig, v, v.rig.driverSeat, true);
+          if (v.rig.passengerSeat) {
+            if (a.hasDoors) v.rightDoorTarget = 1.05;
+            this.mountCharacterInSeat(this.partnerRig, v, v.rig.passengerSeat, false);
+          } else {
+            this.partnerRig.group.visible = false;
+          }
+
+          if (a.hasDoors) {
+            // Keep cinematic doorway camera until the door slams shut!
+            a.phase = 'closing_door';
+            a.timer = 0;
+            a.duration = 0.48;
+            a.doorSlamPlayed = false;
+            v.leftDoorTarget = 0;
+            v.rightDoorTarget = 0;
+            this.audio.playEngineStart();
+          } else {
+            this.audio.playEngineStart();
+            this.finishEnterAnim(v);
+          }
+        }
+      } else if (a.phase === 'closing_door') {
+        // Player reaches briefly to pull the door shut; play slam thud right as it latches!
+        const p = Math.min(1, a.timer / a.duration);
+        this.playerRig.leftArm.rotation.set(-0.95 * (1 - p), 0, 0.35 * (1 - p));
+        if (!a.doorSlamPlayed && ((v.leftDoorAngle ?? 0) < 0.24 || a.timer >= a.duration * 0.55)) {
+          a.doorSlamPlayed = true;
+          this.audio.playDoorSlam();
+        }
+        if (a.timer >= a.duration) {
+          this.finishEnterAnim(v);
+        }
+      }
+      return true;
+    }
+
+    // ─── REAL ANIMATED EXIT SEQUENCE ───
+    if (a.phase === 'exiting_open') {
+      if (a.timer >= a.duration) {
+        a.phase = 'exiting_step';
+        a.timer = 0;
+        a.duration = a.hasDoors ? 0.54 : 0.36;
+        const [ex, ez] = a.exitPos;
+        const playerExit = this.resolveBuildingCollision(ex, ez, 0.55);
+        a.exitPos = [playerExit.x, playerExit.z];
+        a.startX = seatWorldX;
+        a.startY = seatWorldY;
+        a.startZ = seatWorldZ;
+
+        // Dismount player right at the open doorway seat so they visibly step out!
+        this.playerVehicle = null;
+        this.dismountCharacter(this.playerRig, seatWorldX, seatWorldY, seatWorldZ, v.heading, false);
+        if (v.rig.passengerSeat && this.partnerRig.group.visible) {
+          const [pxStart, pzStart] = this.getDoorWorldPoint(v, 1, -VEHICLE_SPECS[v.type].width * 0.5 + Math.abs(v.rig.passengerSeat.x), 0);
+          const pExit = this.resolveBuildingCollision(
+            playerExit.x + Math.cos(v.heading) * (VEHICLE_SPECS[v.type].width + 1.55),
+            playerExit.z - Math.sin(v.heading) * (VEHICLE_SPECS[v.type].width + 1.55),
+            0.5
+          );
+          a.partnerStepStart = [pxStart, seatWorldY, pzStart];
+          a.partnerStepEnd = [pExit.x, pExit.z];
+          this.dismountCharacter(this.partnerRig, pxStart, seatWorldY, pzStart, v.heading, false);
+        }
+      }
+      return true;
+    }
+
+    if (a.phase === 'exiting_step') {
+      const p = Math.min(1, a.timer / a.duration);
+      const s = p * p * (3 - 2 * p);
+      const [ex, ez] = a.exitPos;
+      const waterY = this.city.getWaterSurfaceY(ex, ez, this.elapsed);
+      const ground = this.city.getGroundHeight(ex, ez);
+      const onBridgeExit = this.city.isOnBridge(ex, ez) && v.y >= -0.25;
+      const inDeepWater = !onBridgeExit && this.city.isWater(ex, ez) && waterY - ground.y > 0.65;
+      const targetExitY = inDeepWater ? waterY - 0.35 : ground.y;
+
+      this.playerX = THREE.MathUtils.lerp(a.startX, ex, s);
+      this.playerZ = THREE.MathUtils.lerp(a.startZ, ez, s);
+      this.playerY = THREE.MathUtils.lerp(a.startY, targetExitY, s) + (a.isBike ? Math.sin(p * Math.PI) * 0.42 : 0);
+      const outHeading = Math.atan2(-(ex - a.startX), -(ez - a.startZ));
+      this.playerHeading = normalizeAngle(v.heading + normalizeAngle(outHeading - v.heading) * Math.min(1, p * 1.4));
+      const sw = Math.sin(p * Math.PI * 2) * 0.58;
+      this.playerRig.leftLeg.rotation.x = THREE.MathUtils.lerp(-1.1, sw, p);
+      this.playerRig.rightLeg.rotation.x = THREE.MathUtils.lerp(-1.1, -sw, p);
+      this.playerRig.leftArm.rotation.x = -sw * 0.5;
+      this.playerRig.rightArm.rotation.x = sw * 0.5;
+      if (this.playerRig.torsoGroup) {
+        this.playerRig.torsoGroup.rotation.x = a.hasDoors ? Math.sin(p * Math.PI) * 0.42 : 0;
+      }
+      this.playerRig.group.position.set(this.playerX, this.playerY, this.playerZ);
+      this.playerRig.group.rotation.set(0, this.playerHeading, 0);
+
+      if (a.partnerStepStart && a.partnerStepEnd) {
+        const [psx, psy, psz] = a.partnerStepStart;
+        const [pex, pez] = a.partnerStepEnd;
+        const pGround = this.city.getGroundHeight(pex, pez).y;
+        this.partnerX = THREE.MathUtils.lerp(psx, pex, s);
+        this.partnerZ = THREE.MathUtils.lerp(psz, pez, s);
+        const py = THREE.MathUtils.lerp(psy, inDeepWater ? waterY - 0.35 : pGround, s);
+        this.partnerRig.group.position.set(this.partnerX, py, this.partnerZ);
+        this.partnerRig.leftLeg.rotation.x = sw * 0.8;
+        this.partnerRig.rightLeg.rotation.x = -sw * 0.8;
+      }
+
+      if (p >= 1) {
+        if (this.playerRig.torsoGroup) this.playerRig.torsoGroup.rotation.set(0, 0, 0);
+        this.playerRig.leftLeg.rotation.set(0, 0, 0);
+        this.playerRig.rightLeg.rotation.set(0, 0, 0);
+        this.isSwimming = inDeepWater;
+        this.waterFlooded = false;
+        this.floodedToastShown = false;
+        if (!inDeepWater && this.weapon !== 'unarmed' && this.playerRig.weaponMesh) {
+          this.playerRig.weaponMesh.visible = true;
+        }
+        v.isParked = true;
+        if (a.hasDoors) {
+          a.phase = 'exiting_close';
+          a.timer = 0;
+          a.duration = 0.38;
+          a.doorSlamPlayed = false;
+          v.leftDoorTarget = 0;
+          v.rightDoorTarget = 0;
+        } else {
+          v.aiHijackHold = false;
+          this.vehicleAnim = null;
+          this.emitHud();
+        }
+      }
+      return true;
+    }
+
+    if (a.phase === 'exiting_close') {
+      if (!a.doorSlamPlayed && ((v.leftDoorAngle ?? 0) < 0.24 || a.timer >= a.duration * 0.55)) {
+        a.doorSlamPlayed = true;
+        this.audio.playDoorSlam();
+      }
+      if (a.timer >= a.duration) {
+        v.aiHijackHold = false;
+        this.vehicleAnim = null;
+        this.emitHud();
+      }
+      return true;
+    }
+
+    return false;
+  }
+
+  private finishEnterAnim(v: VehicleEntity): void {
+    v.aiHijackHold = false;
+    this.vehicleAnim = null;
+    this.targetCameraYaw = v.heading;
+    this.targetCameraPitch = 0.24;
+    this.showToast(
+      `Đã lên ${VEHICLE_SPECS[v.type].name}`,
+      isWatercraftType(v.type)
+        ? v.type === 'airboat'
+          ? 'WASD Lái Airboat · Shift Quạt Nitro · F Xuống'
+          : 'WASD Lái thuyền · Shift Sóng Nitro · F Xuống bơi'
+        : 'Space Drift · Shift Nitro · V Camera · R Radio',
+      'info'
+    );
+    this.emitHud();
+  }
+
   private toggleVehicle(): void {
+    if (this.vehicleAnim) {
+      // Allow quick cancel while walking up to door
+      if (this.vehicleAnim.mode === 'enter' && this.vehicleAnim.phase === 'approaching') {
+        this.vehicleAnim.vehicle.leftDoorTarget = 0;
+        this.vehicleAnim.vehicle.rightDoorTarget = 0;
+        this.vehicleAnim.vehicle.aiHijackHold = false;
+        this.vehicleAnim = null;
+      }
+      return;
+    }
+
     if (this.playerVehicle) {
       const v = this.playerVehicle;
       const isBoat = isWatercraftType(v.type);
-      const exitOff = v.type === 'bike' || v.type === 'jetski' ? 1.9 : isBoat ? 3.1 : 2.6;
+      const isBike = isTwoWheelerType(v.type);
+      const doors = hasCarDoors(v.type);
+      const spec = VEHICLE_SPECS[v.type];
+      const exitOff = isBike || v.type === 'jetski' ? 1.9 : isBoat ? spec.width * 0.5 + 1.5 : spec.width * 0.5 + 1.15;
       const cosH = Math.cos(v.heading);
       const sinH = Math.sin(v.heading);
-      // Try 4 clear exit directions (right -> left -> rear -> front) so player never gets wedged inside walls!
+      // Check driver-side (left) first for GTA 6 realism, then right/rear/front
       const exitCandidates: Array<[number, number]> = [
-        [v.x + cosH * exitOff, v.z - sinH * exitOff],
         [v.x - cosH * exitOff, v.z + sinH * exitOff],
+        [v.x + cosH * exitOff, v.z - sinH * exitOff],
         [v.x + sinH * (exitOff + 1.2), v.z + cosH * (exitOff + 1.2)],
         [v.x - sinH * (exitOff + 1.2), v.z - cosH * (exitOff + 1.2)],
       ];
-      let chosenExit: [number, number] = [v.x, v.z];
+      let chosenExit: [number, number] = [v.x - cosH * exitOff, v.z + sinH * exitOff];
       for (const [cx, cz] of exitCandidates) {
         if (!this.isInsideBuilding(cx, cz, 0.72)) {
           chosenExit = [cx, cz];
           break;
         }
       }
-      this.playerX = chosenExit[0];
-      this.playerZ = chosenExit[1];
-      const waterY = this.city.getWaterSurfaceY(this.playerX, this.playerZ, this.elapsed);
-      const ground = this.city.getGroundHeight(this.playerX, this.playerZ);
-      const onBridgeExit = this.city.isOnBridge(this.playerX, this.playerZ) && v.y >= -0.25;
-      const inDeepWater =
-        !onBridgeExit && this.city.isWater(this.playerX, this.playerZ) && waterY - ground.y > 0.65;
-      this.playerY = inDeepWater ? waterY - 0.35 : ground.y;
-      this.isSwimming = inDeepWater;
-      this.waterFlooded = false;
-      this.floodedToastShown = false;
-      this.playerHeading = v.heading;
-      this.partnerX = this.playerX - Math.cos(v.heading) * 1.9;
-      this.partnerZ = this.playerZ + Math.sin(v.heading) * 1.9;
-      v.isParked = true;
-      this.playerVehicle = null;
-      this.dismountCharacter(
-        this.playerRig,
-        this.playerX,
-        this.playerY,
-        this.playerZ,
-        this.playerHeading,
-        !inDeepWater && this.weapon !== 'unarmed'
-      );
-      this.dismountCharacter(this.partnerRig, this.partnerX, this.playerY, this.partnerZ, this.playerHeading, false);
-      this.emitHud();
+      v.aiHijackHold = true;
+      if (doors) {
+        v.leftDoorTarget = 1.26;
+        if (v.rig.passengerSeat) v.rightDoorTarget = 1.12;
+        this.audio.playDoorOpen();
+      }
+      this.vehicleAnim = {
+        mode: 'exit',
+        vehicle: v,
+        phase: 'exiting_open',
+        timer: 0,
+        duration: doors ? 0.44 : 0.14,
+        startX: v.x,
+        startY: v.y,
+        startZ: v.z,
+        doorSide: -1,
+        isCarjack: false,
+        ejectedTriggered: false,
+        hasDoors: doors,
+        isBike,
+        isBoat,
+        wasAliveDriver: false,
+        exitPos: chosenExit,
+      };
     } else {
-      const near = this.getNearestEnterableVehicle(6.5);
+      const near = this.getNearestEnterableVehicle(6.8);
       if (near) {
-        // Remove NPC driver if carjacking a moving traffic/police vehicle
-        if (near.driverRig) {
-          near.driverRig.group.removeFromParent();
-          near.driverRig = undefined;
-        }
-        near.isParked = false;
-        this.isSwimming = false;
-        this.waterFlooded = false;
-        this.floodedToastShown = false;
-        this.playerVehicle = near;
-        this.mountCharacterInSeat(this.playerRig, near, near.rig.driverSeat, true);
-        if (near.rig.passengerSeat) {
-          this.mountCharacterInSeat(this.partnerRig, near, near.rig.passengerSeat, false);
-        } else {
-          this.partnerRig.group.visible = false;
-        }
-        this.cameraYaw = near.heading;
-        this.targetCameraYaw = near.heading;
-        if (near.isPolice) this.addWantedHeat(65);
-        else if (!isWatercraftType(near.type) && near.id > 5) this.addWantedHeat(36);
-        this.showToast(
-          `Đã lên ${VEHICLE_SPECS[near.type].name}`,
-          isWatercraftType(near.type)
-            ? 'WASD Lái thuyền · Shift Sóng Nitro · F Xuống bơi'
-            : 'Space Drift · Shift Nitro · V Camera · R Radio',
-          'info'
-        );
-        this.emitHud();
+        const doors = hasCarDoors(near.type);
+        const isBike = isTwoWheelerType(near.type);
+        const isBoat = isWatercraftType(near.type);
+        const wasAliveDriver = Boolean(near.driverRig && near.driverAlive !== false);
+        const [doorX, doorZ] = this.getDoorWorldPoint(near, -1, 0.82, doors ? 0.34 : 0);
+        const dist = Math.hypot(doorX - this.playerX, doorZ - this.playerZ);
+
+        // Immediately pause the targeted AI vehicle so it never drives away mid-hijack!
+        near.aiHijackHold = true;
+        near.speed *= 0.25;
+
+        this.vehicleAnim = {
+          mode: 'enter',
+          vehicle: near,
+          phase: 'approaching',
+          timer: 0,
+          duration: THREE.MathUtils.clamp(dist / 8.5, 0.24, 0.52),
+          startX: this.playerX,
+          startY: this.playerY,
+          startZ: this.playerZ,
+          doorSide: -1,
+          isCarjack: wasAliveDriver,
+          ejectedTriggered: false,
+          hasDoors: doors,
+          isBike,
+          isBoat,
+          wasAliveDriver,
+          exitPos: [doorX, doorZ],
+        };
       }
     }
   }
@@ -2787,10 +3936,30 @@ export class ViceGameEngine {
     this.addCash(reward, `Hoàn thành: ${title}`);
   }
 
-  private isInsideBuilding(x: number, z: number, radius: number): boolean {
+  private isInsideBuilding(x: number, z: number, radius: number, buildingsOnly = false, entityY = 0): boolean {
     for (const c of this.city.colliders) {
+      if (buildingsOnly && c.isProp) continue;
+      if (c.layer === 'bridge' && entityY < 0.45) continue;
+      if (c.layer === 'river' && entityY >= 2.2) continue;
       if (x + radius > c.minX && x - radius < c.maxX && z + radius > c.minZ && z - radius < c.maxZ) {
         return true;
+      }
+    }
+    if (!buildingsOnly) {
+      for (const p of this.city.propColliders) {
+        if (p.layer === 'bridge' && entityY < 0.45) continue;
+        if (p.layer === 'river' && entityY >= 2.2) continue;
+        const dx = x - p.x;
+        const dz = z - p.z;
+        const minR = radius + p.radius;
+        if (dx * dx + dz * dz < minR * minR) return true;
+      }
+      for (const b of this.city.barrels) {
+        if (!b.alive) continue;
+        const dx = x - b.x;
+        const dz = z - b.z;
+        const minR = radius + 0.52;
+        if (dx * dx + dz * dz < minR * minR) return true;
       }
     }
     return false;
@@ -2800,25 +3969,110 @@ export class ViceGameEngine {
     x: number,
     z: number,
     radius: number,
-    allowOcean = true
-  ): { x: number; z: number; hit: boolean } {
+    allowOcean = true,
+    entityY = 0
+  ): { x: number; z: number; hit: boolean; hitBarrel?: BarrelEntity } {
     let nx = x;
     let nz = z;
     let hit = false;
-    for (const c of this.city.colliders) {
-      if (nx + radius > c.minX && nx - radius < c.maxX && nz + radius > c.minZ && nz - radius < c.maxZ) {
-        hit = true;
-        const penLeft = nx + radius - c.minX;
-        const penRight = c.maxX - (nx - radius);
-        const penTop = nz + radius - c.minZ;
-        const penBottom = c.maxZ - (nz - radius);
-        const minPen = Math.min(penLeft, penRight, penTop, penBottom);
-        if (minPen === penLeft) nx = c.minX - radius;
-        else if (minPen === penRight) nx = c.maxX + radius;
-        else if (minPen === penTop) nz = c.minZ - radius;
-        else nz = c.maxZ + radius;
+    let hitBarrel: BarrelEntity | undefined;
+
+    // 2-pass iterative solver prevents corner tunneling between walls, poles & props
+    for (let pass = 0; pass < 2; pass++) {
+      let moved = false;
+      for (const c of this.city.colliders) {
+        if (c.layer === 'bridge' && entityY < 0.45) continue;
+        if (c.layer === 'river' && entityY >= 2.2) continue;
+        if (nx + radius > c.minX && nx - radius < c.maxX && nz + radius > c.minZ && nz - radius < c.maxZ) {
+          hit = true;
+          moved = true;
+          const penLeft = nx + radius - c.minX;
+          const penRight = c.maxX - (nx - radius);
+          const penTop = nz + radius - c.minZ;
+          const penBottom = c.maxZ - (nz - radius);
+          const minPen = Math.min(penLeft, penRight, penTop, penBottom);
+          if (minPen === penLeft) nx = c.minX - radius;
+          else if (minPen === penRight) nx = c.maxX + radius;
+          else if (minPen === penTop) nz = c.minZ - radius;
+          else nz = c.maxZ + radius;
+        }
       }
+
+      // Smooth circle-vs-circle push-out for round poles, traffic lights, lamps, trees, flags & cafe umbrellas
+      for (const p of this.city.propColliders) {
+        if (p.layer === 'bridge' && entityY < 0.45) continue;
+        if (p.layer === 'river' && entityY >= 2.2) continue;
+        const dx = nx - p.x;
+        const dz = nz - p.z;
+        const minR = radius + p.radius;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < minR * minR) {
+          hit = true;
+          moved = true;
+          const d = Math.sqrt(dSq);
+          if (d > 0.0001) {
+            const push = minR - d;
+            nx += (dx / d) * push;
+            nz += (dz / d) * push;
+          } else {
+            nx += minR;
+          }
+        }
+      }
+
+      // Solid intact explosive barrels (vehicles moving fast can smash & detonate them!)
+      for (const b of this.city.barrels) {
+        if (!b.alive) continue;
+        const dx = nx - b.x;
+        const dz = nz - b.z;
+        const minR = radius + 0.52;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < minR * minR) {
+          hit = true;
+          moved = true;
+          if (!hitBarrel) hitBarrel = b;
+          const d = Math.sqrt(dSq);
+          if (d > 0.0001) {
+            const push = minR - d;
+            nx += (dx / d) * push;
+            nz += (dz / d) * push;
+          } else {
+            nx += minR;
+          }
+        }
+      }
+
+      // On-foot collision against intact police roadblock barricades
+      if (radius <= 0.72) {
+        for (const rb of this.roadblocks) {
+          if (!rb.intact) continue;
+          const dx = nx - rb.x;
+          const dz = nz - rb.z;
+          const cosR = Math.cos(-rb.rotY);
+          const sinR = Math.sin(-rb.rotY);
+          const lx = dx * cosR - dz * sinR;
+          const lz = dx * sinR + dz * cosR;
+          const hw = 2.6 + radius;
+          const hd = 0.55 + radius;
+          if (Math.abs(lx) < hw && Math.abs(lz) < hd) {
+            hit = true;
+            moved = true;
+            const pxOut = hw - Math.abs(lx);
+            const pzOut = hd - Math.abs(lz);
+            let nlx = lx;
+            let nlz = lz;
+            if (pxOut < pzOut) nlx = lx >= 0 ? hw : -hw;
+            else nlz = lz >= 0 ? hd : -hd;
+            const ic = Math.cos(rb.rotY);
+            const is = Math.sin(rb.rotY);
+            nx = rb.x + nlx * ic - nlz * is;
+            nz = rb.z + nlx * is + nlz * ic;
+          }
+        }
+      }
+      if (!moved) break;
     }
+
     if (allowOcean) {
       if (nx < -265) { nx = -265; hit = true; }
       if (nx > 460) { nx = 460; hit = true; }
@@ -2830,7 +4084,82 @@ export class ViceGameEngine {
       if (nz < -186) { nz = -186; hit = true; }
       if (nz > 186) { nz = 186; hit = true; }
     }
-    return { x: nx, z: nz, hit };
+    return { x: nx, z: nz, hit, hitBarrel };
+  }
+
+  /** Pushes an on-foot actor cleanly out of all nearby vehicle hulls (2-circle oriented capsule). */
+  private resolveActorVsVehicles(
+    x: number,
+    z: number,
+    y: number,
+    radius: number
+  ): { x: number; z: number } {
+    let nx = x;
+    let nz = z;
+    for (const v of this.vehicles) {
+      if (v.destroyed) continue;
+      if (Math.abs(v.y - y) > 2.5) continue;
+      const spec = VEHICLE_SPECS[v.type];
+      const capR = isTwoWheelerType(v.type) ? 0.56 : spec.width * 0.5;
+      const off = isTwoWheelerType(v.type) ? spec.length * 0.24 : spec.length * 0.27;
+      const fwdX = -Math.sin(v.heading);
+      const fwdZ = -Math.cos(v.heading);
+      for (const s of [-1, 1]) {
+        const cx = v.x + fwdX * off * s;
+        const cz = v.z + fwdZ * off * s;
+        const dx = nx - cx;
+        const dz = nz - cz;
+        const minR = radius + capR;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < minR * minR) {
+          const d = Math.sqrt(dSq);
+          if (d > 0.0001) {
+            const push = minR - d;
+            nx += (dx / d) * push;
+            nz += (dz / d) * push;
+          } else {
+            nx += Math.cos(v.heading) * minR;
+            nz -= Math.sin(v.heading) * minR;
+          }
+        }
+      }
+    }
+    return { x: nx, z: nz };
+  }
+
+  /**
+   * Oriented 3-circle vehicle hull collision (front, center, rear along heading)
+   * so long hoods, trunks, motorbike tires & riders never poke through poles or walls.
+   */
+  private resolveVehicleWorldCollision(
+    x: number,
+    z: number,
+    heading: number,
+    spec: (typeof VEHICLE_SPECS)[VehicleType],
+    allowOcean = true,
+    entityY = 0
+  ): { x: number; z: number; hit: boolean; hitBarrel?: BarrelEntity } {
+    const r = isTwoWheelerType(spec.type) ? 0.56 : spec.width * 0.52;
+    const off = Math.max(0, spec.length * 0.5 - r);
+    const fwdX = -Math.sin(heading);
+    const fwdZ = -Math.cos(heading);
+    let nx = x;
+    let nz = z;
+    let hit = false;
+    let hitBarrel: BarrelEntity | undefined;
+    // Check front (+off), center (0), and rear (-off) in order
+    for (const s of [off, 0, -off]) {
+      const cx = nx + fwdX * s;
+      const cz = nz + fwdZ * s;
+      const res = this.resolveBuildingCollision(cx, cz, r, allowOcean, entityY);
+      if (res.hit) {
+        hit = true;
+        nx += res.x - cx;
+        nz += res.z - cz;
+        if (res.hitBarrel && !hitBarrel) hitBarrel = res.hitBarrel;
+      }
+    }
+    return { x: nx, z: nz, hit, hitBarrel };
   }
 
   private spawnParticle(
@@ -2919,45 +4248,122 @@ export class ViceGameEngine {
     this.tracers.push({ line, life: 0.08 });
   }
 
+  private spawnScorchMark(x: number, z: number): void {
+    if (this.scorchMarks.length >= 24) {
+      const oldest = this.scorchMarks.shift()!;
+      oldest.mesh.position.set(x, 0.06, z);
+      oldest.mesh.rotation.y = Math.random() * Math.PI * 2;
+      oldest.mesh.scale.setScalar(0.85 + Math.random() * 0.45);
+      oldest.life = 28;
+      this.scorchMarks.push(oldest);
+      return;
+    }
+    const mesh = new THREE.Mesh(this.sharedScorchGeo, this.sharedScorchMat);
+    mesh.position.set(x, 0.06, z);
+    mesh.rotation.y = Math.random() * Math.PI * 2;
+    mesh.scale.setScalar(0.85 + Math.random() * 0.45);
+    this.scene.add(mesh);
+    this.scorchMarks.push({ mesh, life: 28 });
+  }
+
+  private spawnDebrisBurst(x: number, y: number, z: number, count: number): void {
+    for (let i = 0; i < count; i++) {
+      if (this.debrisList.length >= 42) break;
+      const a = Math.random() * Math.PI * 2;
+      const spd = 6 + Math.random() * 14;
+      const mesh = new THREE.Mesh(this.sharedDebrisGeo, this.sharedDebrisMat);
+      mesh.position.set(x + (Math.random() - 0.5) * 1.1, y, z + (Math.random() - 0.5) * 1.1);
+      mesh.scale.set(0.6 + Math.random() * 1.0, 0.6 + Math.random() * 0.9, 0.6 + Math.random() * 1.1);
+      this.scene.add(mesh);
+      this.debrisList.push({
+        mesh,
+        vx: Math.cos(a) * spd,
+        vy: 6.5 + Math.random() * 11,
+        vz: Math.sin(a) * spd,
+        rx: (Math.random() - 0.5) * 14,
+        ry: (Math.random() - 0.5) * 14,
+        rz: (Math.random() - 0.5) * 14,
+        life: 2.2 + Math.random() * 1.4,
+      });
+    }
+  }
+
   private triggerExplosion(x: number, z: number): void {
-    this.audio.playExplosion();
-    this.cameraShake = Math.max(this.cameraShake, 1.0);
-    this.spawnShockwave(x, z, 0xff8c2b, 0.65);
+    const px = this.playerVehicle ? this.playerVehicle.x : this.playerX;
+    const pz = this.playerVehicle ? this.playerVehicle.z : this.playerZ;
+    const distToPlayer = Math.hypot(px - x, pz - z);
+    const distScale = THREE.MathUtils.clamp(1 - distToPlayer / 95, 0.22, 1.0);
+
+    this.audio.playExplosion(distScale);
+    if (distToPlayer < 48) {
+      this.cameraShake = Math.max(this.cameraShake, 1.05 * distScale);
+      this.explosionFovKick = Math.max(this.explosionFovKick, 6.5 * distScale);
+      if (distToPlayer < 22) this.hitstopTimer = Math.max(this.hitstopTimer, 0.032);
+    }
+
+    // Dynamic brief explosion PointLight illuminating surrounding cars & walls
+    if (!this.isSoftwareGl) {
+      this.flashLight.color.setHex(0xff8e2b);
+      this.flashLight.position.set(x, 3.2, z);
+      this.flashLight.intensity = 150 * distScale;
+      this.flashLight.visible = true;
+      this.flashLightTimer = 0.24;
+    }
+
+    this.spawnShockwave(x, z, 0xff8c2b, 0.68);
+    this.spawnScorchMark(x, z);
+    this.spawnDebrisBurst(x, 1.1, z, 8);
     this.addWantedHeat(65);
     this.addCombo(250, 'Vụ Nổ Liên Hoàn');
-    this.alertNearbyCivilians(x, z, 42);
+    this.alertNearbyCivilians(x, z, 48);
     this.triggerViceTok('Nổ lớn ngay giữa trung tâm TP.HCM!!', 420);
 
-    for (let i = 0; i < 24; i++) {
+    // Fireball core + bright sparks + billowing dark smoke column
+    for (let i = 0; i < 22; i++) {
       const a = Math.random() * Math.PI * 2;
-      const spd = 4 + Math.random() * 15;
-      const col = i % 3 === 0 ? 0xffe066 : i % 2 === 0 ? 0xff6b2b : 0x383238;
+      const spd = 4 + Math.random() * 14;
+      const isSmoke = i >= 14;
+      const col = isSmoke ? 0x26242a : i % 3 === 0 ? 0xffe473 : 0xff6b2b;
       this.spawnParticle(
-        x,
-        1.1,
-        z,
+        x + (Math.random() - 0.5) * 1.2,
+        isSmoke ? 1.8 + Math.random() * 1.4 : 1.0,
+        z + (Math.random() - 0.5) * 1.2,
         col,
-        Math.cos(a) * spd,
-        4 + Math.random() * 12,
-        Math.sin(a) * spd,
-        0.55 + Math.random() * 0.45,
-        0.9 + Math.random() * 1.1,
-        2.4
+        Math.cos(a) * (isSmoke ? spd * 0.28 : spd),
+        isSmoke ? 4.8 + Math.random() * 5.2 : 4 + Math.random() * 12,
+        Math.sin(a) * (isSmoke ? spd * 0.28 : spd),
+        isSmoke ? 1.25 + Math.random() * 0.65 : 0.52 + Math.random() * 0.4,
+        isSmoke ? 1.4 + Math.random() * 0.8 : 0.9 + Math.random() * 1.0,
+        isSmoke ? 3.2 : 2.3,
+        !isSmoke && i % 4 === 0
       );
     }
 
     for (const p of this.peds) {
-      if (p.alive && Math.hypot(p.x - x, p.z - z) < 11) this.eliminatePed(p);
+      if (p.alive && Math.hypot(p.x - x, p.z - z) < 11.5) this.eliminatePed(p);
     }
-    const px = this.playerVehicle ? this.playerVehicle.x : this.playerX;
-    const pz = this.playerVehicle ? this.playerVehicle.z : this.playerZ;
-    if (Math.hypot(px - x, pz - z) < 9.5) this.applyPlayerDamage(24);
+    if (distToPlayer < 9.5) this.applyPlayerDamage(24);
+
+    // Panic nearby vehicles so city reacts like GTA 6!
+    for (const v of this.vehicles) {
+      if (v === this.playerVehicle || v.destroyed || v.isParked) continue;
+      const vd = Math.hypot(v.x - x, v.z - z);
+      if (vd < 32 && !v.isPolice) {
+        v.speed = Math.min(26, v.speed + 9);
+      }
+    }
+
+    // Staggered chain-detonation queue (fixes recursive frame-spike bug & feels cinematic!)
     for (const b of this.city.barrels) {
-      if (b.alive && Math.hypot(b.x - x, b.z - z) < 8.5) {
+      if (b.alive && Math.hypot(b.x - x, b.z - z) < 8.8) {
         b.alive = false;
         b.respawnTimer = 25;
         b.mesh.visible = false;
-        this.triggerExplosion(b.x, b.z);
+        this.pendingExplosions.push({
+          x: b.x,
+          z: b.z,
+          delay: 0.14 + Math.random() * 0.16,
+        });
       }
     }
   }
@@ -3021,103 +4427,339 @@ export class ViceGameEngine {
       dmg -= absorbed;
     }
     this.health = Math.max(0, this.health - dmg);
-    this.cameraShake = Math.max(this.cameraShake, 0.32);
+    this.cameraShake = Math.max(this.cameraShake, 0.34);
+    this.damageFlash = Math.min(0.85, this.damageFlash + Math.max(0.28, dmg / 34));
     if (this.health <= 0) {
       this.phase = 'wasted';
       this.focusActive = false;
-      this.audio.playExplosion();
+      this.audio.playExplosion(0.95);
       this.emitHud();
     }
   }
 
   private acquireLockTarget(): void {
-    if (this.playerVehicle || this.settings.aimAssist === 'off') {
-      this.lockedTarget = null;
-      return;
-    }
-    // Use exact 3D camera center crosshair ray so looking UP at the sky never snaps down to street peds!
-    this.camera.getWorldDirection(_rayDir);
-    _rayOrigin.copy(this.camera.position);
-
-    const minDot = this.settings.aimAssist === 'full' ? 0.86 : 0.945;
-    let bestScore = Infinity;
-    let best: { kind: 'ped' | 'barrel'; ref: PedEntity | BarrelEntity } | null = null;
-    const maxRange = 46;
-
-    for (const p of this.peds) {
-      if (!p.alive) continue;
-      const py = (p.baseY ?? 0.12) + 1.25;
-      const dx = p.x - _rayOrigin.x;
-      const dy = py - _rayOrigin.y;
-      const dz = p.z - _rayOrigin.z;
-      const d = Math.hypot(dx, dy, dz);
-      if (d > maxRange || d < 2.2) continue;
-      const dot = (dx * _rayDir.x + dy * _rayDir.y + dz * _rayDir.z) / d;
-      if (dot < minDot) continue;
-      const score = d * (p.isEnemy || p.isCop ? 0.6 : 1.0) * (1.35 - dot);
-      if (score < bestScore) {
-        bestScore = score;
-        best = { kind: 'ped', ref: p };
-      }
-    }
-
-    for (const b of this.city.barrels) {
-      if (!b.alive) continue;
-      const dx = b.x - _rayOrigin.x;
-      const dy = 0.7 - _rayOrigin.y;
-      const dz = b.z - _rayOrigin.z;
-      const d = Math.hypot(dx, dy, dz);
-      if (d > maxRange || d < 2.2) continue;
-      const dot = (dx * _rayDir.x + dy * _rayDir.y + dz * _rayDir.z) / d;
-      if (dot < Math.max(0.92, minDot)) continue;
-      const score = d * 0.85 * (1.35 - dot);
-      if (score < bestScore) {
-        bestScore = score;
-        best = { kind: 'barrel', ref: b };
-      }
-    }
-
-    this.lockedTarget = best;
+    // Rockstar GTA 5 PC Free Aim: never hijack the player's crosshair with a floating yellow lock-on box!
+    this.lockedTarget = null;
   }
 
-  private validateAndTrackLockTarget(dt: number): void {
-    if (!this.isAiming || this.playerVehicle || this.settings.aimAssist === 'off') {
-      this.lockedTarget = null;
+  private resetChopperState(): void {
+    this.chopperHp = this.chopperMaxHp;
+    this.chopperCrashing = false;
+    this.chopperCrashTimer = 0;
+    this.chopperRespawnTimer = 0;
+    this.chopperHitFlashTimer = 0;
+    this.leftGunnerAlive = true;
+    this.leftGunnerHp = 65;
+    this.leftGunnerCooldown = 1.6;
+    this.leftGunnerBurstLeft = 0;
+    this.leftGunnerMuzzleTimer = 0;
+    this.rightGunnerAlive = true;
+    this.rightGunnerHp = 55;
+    this.rightGunnerCooldown = 3.2;
+    this.rightGunnerAimTimer = 0;
+    this.rightGunnerMuzzleTimer = 0;
+    if (this.chopper) {
+      this.chopper.leftGunner.group.visible = true;
+      this.chopper.leftGunner.muzzleFlash.visible = false;
+      this.chopper.rightGunner.group.visible = true;
+      this.chopper.rightGunner.muzzleFlash.visible = false;
+      this.chopper.sniperLaser.visible = false;
+      this.chopper.engineFire.visible = false;
+      this.chopper.hullMat.emissive.setHex(0x000000);
+      this.chopper.hullMat.emissiveIntensity = 0;
+      this.chopper.group.rotation.z = 0;
+    }
+  }
+
+  private spawnFallingGunner(origin: THREE.Vector3, isSniper: boolean): void {
+    const g = new THREE.Group();
+    const vestMat = new THREE.MeshStandardMaterial({ color: isSniper ? 0x3b1f2b : 0x1e293b, roughness: 0.7 });
+    const helmetMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4 });
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.72, 0.3), vestMat);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.21, 8, 6), helmetMat);
+    head.position.y = 0.56;
+    g.add(body, head);
+    g.position.copy(origin);
+    this.scene.add(g);
+    this.fallingGunners.push({
+      group: g,
+      vx: (Math.random() - 0.5) * 4.5,
+      vy: 2.5,
+      vz: (Math.random() - 0.5) * 4.5,
+      rx: (Math.random() > 0.5 ? 1 : -1) * 5.2,
+      rz: (Math.random() > 0.5 ? 1 : -1) * 4.2,
+      life: 4.0,
+    });
+  }
+
+  private getChopperHit(
+    ox: number,
+    oy: number,
+    oz: number,
+    dx: number,
+    dy: number,
+    dz: number,
+    minT: number,
+    maxT: number
+  ): { t: number; part: 'hull' | 'tail' | 'leftGunner' | 'rightGunner'; isCrit: boolean } | null {
+    if (!this.chopper || !this.chopper.group.visible || this.chopperCrashing) return null;
+    this.chopper.group.updateMatrixWorld(true);
+
+    let bestT = maxT;
+    let bestPart: 'hull' | 'tail' | 'leftGunner' | 'rightGunner' | null = null;
+    let isCrit = false;
+
+    // 1. Independently shootable side gunners (checked first so you can snipe them right off the skids!)
+    if (this.leftGunnerAlive && this.chopper.leftGunner.group.visible) {
+      this.chopper.leftGunner.headGroup.getWorldPosition(_gunnerHeadWorld);
+      const tH = this.intersectRaySphere(ox, oy, oz, dx, dy, dz, _gunnerHeadWorld.x, _gunnerHeadWorld.y, _gunnerHeadWorld.z, 0.56, bestT);
+      if (tH >= minT && tH < bestT) {
+        bestT = tH;
+        bestPart = 'leftGunner';
+        isCrit = true;
+      }
+      this.chopper.leftGunner.torsoGroup.getWorldPosition(_gunnerBodyWorld);
+      const tB = this.intersectRaySphere(ox, oy, oz, dx, dy, dz, _gunnerBodyWorld.x, _gunnerBodyWorld.y, _gunnerBodyWorld.z, 0.96, bestT);
+      if (tB >= minT && tB < bestT) {
+        bestT = tB;
+        bestPart = 'leftGunner';
+        isCrit = false;
+      }
+    }
+    if (this.rightGunnerAlive && this.chopper.rightGunner.group.visible) {
+      this.chopper.rightGunner.headGroup.getWorldPosition(_gunnerHeadWorld);
+      const tH = this.intersectRaySphere(ox, oy, oz, dx, dy, dz, _gunnerHeadWorld.x, _gunnerHeadWorld.y, _gunnerHeadWorld.z, 0.56, bestT);
+      if (tH >= minT && tH < bestT) {
+        bestT = tH;
+        bestPart = 'rightGunner';
+        isCrit = true;
+      }
+      this.chopper.rightGunner.torsoGroup.getWorldPosition(_gunnerBodyWorld);
+      const tB = this.intersectRaySphere(ox, oy, oz, dx, dy, dz, _gunnerBodyWorld.x, _gunnerBodyWorld.y, _gunnerBodyWorld.z, 0.96, bestT);
+      if (tB >= minT && tB < bestT) {
+        bestT = tB;
+        bestPart = 'rightGunner';
+        isCrit = false;
+      }
+    }
+
+    // 2. Tail Rotor critical hitbox (2.2x damage!)
+    _chopperTailWorld.set(0.3, 1.12, 7.35);
+    this.chopper.group.localToWorld(_chopperTailWorld);
+    const tTail = this.intersectRaySphere(ox, oy, oz, dx, dy, dz, _chopperTailWorld.x, _chopperTailWorld.y, _chopperTailWorld.z, 2.35, bestT);
+    if (tTail >= minT && tTail < bestT) {
+      bestT = tTail;
+      bestPart = 'tail';
+      isCrit = true;
+    }
+
+    // 3. Seamless overlapping fuselage/nose/belly/rotor-hub/tail-boom spheres (zero blind gaps from underneath!)
+    _chopperNoseWorld.set(0, -0.1, -2.15);
+    this.chopper.group.localToWorld(_chopperNoseWorld);
+    _chopperBodyWorld.set(0, -0.15, 0.25);
+    this.chopper.group.localToWorld(_chopperBodyWorld);
+    _chopperBoomWorld.set(0, 0.25, 3.6);
+    this.chopper.group.localToWorld(_chopperBoomWorld);
+    _chopperRearBoomWorld.set(0, 0.52, 5.8);
+    this.chopper.group.localToWorld(_chopperRearBoomWorld);
+    _gunnerMuzzleWorld.set(0, 1.35, -0.2);
+    this.chopper.group.localToWorld(_gunnerMuzzleWorld);
+
+    const hullSpheres: Array<[THREE.Vector3, number]> = [
+      [_chopperNoseWorld, 2.25],
+      [_chopperBodyWorld, 3.0],
+      [_chopperBoomWorld, 2.05],
+      [_chopperRearBoomWorld, 1.95],
+      [_gunnerMuzzleWorld, 1.75],
+    ];
+    for (const [pt, rad] of hullSpheres) {
+      const tHull = this.intersectRaySphere(ox, oy, oz, dx, dy, dz, pt.x, pt.y, pt.z, rad, bestT);
+      if (tHull >= minT && tHull < bestT) {
+        bestT = tHull;
+        bestPart = 'hull';
+        isCrit = false;
+      }
+    }
+
+    return bestPart ? { t: bestT, part: bestPart, isCrit } : null;
+  }
+
+  private getVehicleDriverHit(
+    v: VehicleEntity,
+    ox: number,
+    oy: number,
+    oz: number,
+    dx: number,
+    dy: number,
+    dz: number,
+    minT: number,
+    maxT: number
+  ): { t: number; isHeadshot: boolean } | null {
+    if (v === this.playerVehicle || v.destroyed || !v.driverRig || v.driverAlive === false) return null;
+    const distApprox = Math.hypot(v.x - ox, v.y + 1.2 - oy, v.z - oz);
+    if (distApprox > maxT + 4) return null;
+    v.rig.group.updateMatrixWorld(true);
+    const scale = v.rig.driverSeat.scale || 0.78;
+    const headR = Math.max(0.38, 0.5 * scale);
+    const bodyR = Math.max(0.46, 0.62 * scale);
+
+    if (v.driverRig.headGroup) {
+      v.driverRig.headGroup.getWorldPosition(_driverHeadWorld);
+      const tHead = this.intersectRaySphere(
+        ox, oy, oz, dx, dy, dz,
+        _driverHeadWorld.x, _driverHeadWorld.y, _driverHeadWorld.z,
+        headR, maxT
+      );
+      if (tHead >= minT && tHead < maxT) {
+        return { t: tHead, isHeadshot: true };
+      }
+    }
+    if (v.driverRig.torsoGroup) {
+      v.driverRig.torsoGroup.getWorldPosition(_driverBodyWorld);
+      const tBody = this.intersectRaySphere(
+        ox, oy, oz, dx, dy, dz,
+        _driverBodyWorld.x, _driverBodyWorld.y + 0.06, _driverBodyWorld.z,
+        bodyR, maxT
+      );
+      if (tBody >= minT && tBody < maxT) {
+        return { t: tBody, isHeadshot: false };
+      }
+    }
+    return null;
+  }
+
+  private validateAndTrackLockTarget(_dt: number): void {
+    // Pure Rockstar GTA 5 PC / GTA 6 Free-Aim hover check: exact center ray turns center dot red when over any shootable target!
+    this.lockedTarget = null;
+    if (this.phase !== 'playing' || this.weapon === 'unarmed') {
+      this.crosshairTarget = 'none';
       return;
     }
-    this.camera.getWorldDirection(_rayDir);
+
     _rayOrigin.copy(this.camera.position);
+    this.camera.getWorldDirection(_rayDir);
+    const px = this.playerVehicle ? this.playerVehicle.x : this.playerX;
+    const py = this.playerVehicle ? this.playerVehicle.y + 1.25 : this.playerY + 1.25;
+    const pz = this.playerVehicle ? this.playerVehicle.z : this.playerZ;
+    const projDist = (px - _rayOrigin.x) * _rayDir.x + (py - _rayOrigin.y) * _rayDir.y + (pz - _rayOrigin.z) * _rayDir.z;
+    const minRayT = Math.max(this.playerVehicle ? 1.8 : 0.45, projDist + (this.playerVehicle ? 1.6 : 0.35));
+    const maxRange = Math.max(WEAPONS[this.weapon].range + 95, 175);
+    let bestT = maxRange;
+    let kind: 'none' | 'enemy' | 'vehicle' | 'chopper' | 'object' = 'none';
 
-    if (this.lockedTarget) {
-      const ref = this.lockedTarget.ref;
-      const ty = this.lockedTarget.kind === 'ped' ? ((ref as PedEntity).baseY ?? 0.12) + 1.25 : 0.7;
-      const dx = ref.x - _rayOrigin.x;
-      const dy = ty - _rayOrigin.y;
-      const dz = ref.z - _rayOrigin.z;
-      const d = Math.hypot(dx, dy, dz);
-      const dot = d > 0.1 ? (dx * _rayDir.x + dy * _rayDir.y + dz * _rayDir.z) / d : 0;
-      if (!ref.alive || d > 50 || dot < 0.82) {
-        this.lockedTarget = null;
-        this.acquireLockTarget();
+    // Occlusion by buildings
+    for (const c of this.city.colliders) {
+      const t = this.intersectRayAABB(
+        _rayOrigin.x, _rayOrigin.y, _rayOrigin.z,
+        _rayDir.x, _rayDir.y, _rayDir.z,
+        c.minX, 0, c.minZ,
+        c.maxX, c.height + 0.5, c.maxZ,
+        minRayT, bestT
+      );
+      if (t < bestT) bestT = t;
+    }
+
+    // Police helicopter & its 2 side gunners
+    const chHit = this.getChopperHit(
+      _rayOrigin.x, _rayOrigin.y, _rayOrigin.z,
+      _rayDir.x, _rayDir.y, _rayDir.z,
+      minRayT, bestT
+    );
+    if (chHit) {
+      bestT = chHit.t;
+      kind = chHit.part === 'leftGunner' || chHit.part === 'rightGunner' ? 'enemy' : 'chopper';
+    }
+
+    // Pedestrians / Cops / Enemies
+    for (const p of this.peds) {
+      if (!p.alive) continue;
+      const baseY = p.baseY ?? 0.12;
+      const tHead = this.intersectRaySphere(
+        _rayOrigin.x, _rayOrigin.y, _rayOrigin.z,
+        _rayDir.x, _rayDir.y, _rayDir.z,
+        p.x, baseY + 1.62, p.z,
+        0.30, bestT
+      );
+      if (tHead < bestT && tHead >= minRayT) {
+        bestT = tHead;
+        kind = 'enemy';
+        continue;
       }
-    } else {
-      this.acquireLockTarget();
+      const tBody = this.intersectRayAABB(
+        _rayOrigin.x, _rayOrigin.y, _rayOrigin.z,
+        _rayDir.x, _rayDir.y, _rayDir.z,
+        p.x - 0.36, baseY, p.z - 0.36,
+        p.x + 0.36, baseY + 1.48, p.z + 0.36,
+        minRayT, bestT
+      );
+      if (tBody < bestT) {
+        bestT = tBody;
+        kind = 'enemy';
+      }
     }
 
-    // Subtle GTA 5 Assisted Aim magnetic tracking only when player isn't actively turning mouse
-    if (this.lockedTarget && this.elapsed - this.lastMouseMoveTime > 0.22) {
-      const ref = this.lockedTarget.ref;
-      const ty = this.lockedTarget.kind === 'ped' ? ((ref as PedEntity).baseY ?? 0.12) + 1.28 : 0.7;
-      const dx = ref.x - this.camera.position.x;
-      const dy = ty - this.camera.position.y;
-      const dz = ref.z - this.camera.position.z;
-      const horiz = Math.max(0.1, Math.hypot(dx, dz));
-      const targetYaw = Math.atan2(-dx, -dz);
-      const targetPitch = THREE.MathUtils.clamp(-Math.atan2(dy, horiz), -0.85, 1.05);
-      const assistRate = this.settings.aimAssist === 'full' ? 7.5 : 3.2;
-      this.targetCameraYaw += normalizeAngle(targetYaw - this.targetCameraYaw) * Math.min(1, dt * assistRate);
-      this.targetCameraPitch += (targetPitch - this.targetCameraPitch) * Math.min(1, dt * assistRate * 0.7);
+    // Explosive barrels
+    for (const b of this.city.barrels) {
+      if (!b.alive) continue;
+      const t = this.intersectRayAABB(
+        _rayOrigin.x, _rayOrigin.y, _rayOrigin.z,
+        _rayDir.x, _rayDir.y, _rayDir.z,
+        b.x - 0.56, 0.05, b.z - 0.56,
+        b.x + 0.56, 1.45, b.z + 0.56,
+        minRayT, bestT
+      );
+      if (t < bestT) {
+        bestT = t;
+        kind = 'object';
+      }
     }
+
+    // Vehicles & Shootable Drivers inside cabins/windshields (driver tested BEFORE car hull!)
+    for (const v of this.vehicles) {
+      if (v === this.playerVehicle || v.destroyed) continue;
+      const drvHit = this.getVehicleDriverHit(
+        v, _rayOrigin.x, _rayOrigin.y, _rayOrigin.z,
+        _rayDir.x, _rayDir.y, _rayDir.z,
+        minRayT, bestT
+      );
+      if (drvHit) {
+        bestT = drvHit.t;
+        kind = 'enemy';
+        continue;
+      }
+      const vSpec = VEHICLE_SPECS[v.type];
+      const hw = Math.max(vSpec.width, vSpec.length) * 0.42;
+      const vh = v.type === 'bus' ? 2.6 : v.type === 'truck' || v.type === 'ambulance' ? 2.15 : isTwoWheelerType(v.type) ? 1.1 : v.type === 'suv' ? 1.65 : 1.18;
+      const t = this.intersectRayAABB(
+        _rayOrigin.x, _rayOrigin.y, _rayOrigin.z,
+        _rayDir.x, _rayDir.y, _rayDir.z,
+        v.x - hw, v.y, v.z - hw,
+        v.x + hw, v.y + vh, v.z + hw,
+        minRayT, bestT
+      );
+      if (t < bestT) {
+        bestT = t;
+        kind = 'vehicle';
+      }
+    }
+
+    // CSGT Roadblocks
+    for (const rb of this.roadblocks) {
+      if (!rb.intact) continue;
+      const t = this.intersectRayAABB(
+        _rayOrigin.x, _rayOrigin.y, _rayOrigin.z,
+        _rayDir.x, _rayDir.y, _rayDir.z,
+        rb.x - 2.6, 0, rb.z - 2.6,
+        rb.x + 2.6, 1.35, rb.z + 2.6,
+        minRayT, bestT
+      );
+      if (t < bestT) {
+        bestT = t;
+        kind = 'object';
+      }
+    }
+
+    this.crosshairTarget = kind;
   }
 
   private performPunch(): void {
@@ -3292,6 +4934,27 @@ export class ViceGameEngine {
     return t > 0.4 && t < maxT ? t : Infinity;
   }
 
+  /** Fast vertical cylinder raycast for poles, traffic lights, street lamps & tree trunks. */
+  private intersectRayCylinderY(
+    ox: number, oy: number, oz: number,
+    dx: number, dy: number, dz: number,
+    cx: number, cz: number, r: number, maxH: number,
+    minT: number, maxT: number
+  ): number {
+    const a = dx * dx + dz * dz;
+    if (a < 1e-6) return Infinity;
+    const lx = ox - cx;
+    const lz = oz - cz;
+    const b = lx * dx + lz * dz;
+    const c = lx * lx + lz * lz - r * r;
+    const disc = b * b - a * c;
+    if (disc < 0) return Infinity;
+    const t = (-b - Math.sqrt(disc)) / a;
+    if (t < minT || t >= maxT) return Infinity;
+    const hitY = oy + dy * t;
+    return hitY >= 0 && hitY <= maxH ? t : Infinity;
+  }
+
   private fireWeapon(): void {
     if (this.isSwimming && !this.playerVehicle) return;
     if (this.weapon === 'unarmed') {
@@ -3311,22 +4974,26 @@ export class ViceGameEngine {
     this.muzzleTimer = 0.065;
     this.magAmmo[armedWeapon] = Math.max(0, this.magAmmo[armedWeapon] - 1);
     this.audio.playGunshot(armedWeapon);
+    if (Math.random() < 0.72) this.audio.playShellClink();
 
-    // Authentic GTA 5 recoil climb (negative pitch tilts view UP!) + dynamic crosshair bloom
-    const recoilClimb = armedWeapon === 'rifle' ? 0.022 : armedWeapon === 'smg' ? 0.011 : 0.018;
-    const aimScale = this.isAiming ? (this.isCrouching ? 0.55 : 0.72) : 1.15;
-    const minPitch = this.playerVehicle ? -0.54 : -0.88;
-    this.targetCameraPitch = THREE.MathUtils.clamp(
-      this.targetCameraPitch - recoilClimb * aimScale,
-      minPitch,
-      1.12
-    );
+    // Authentic Rockstar GTA 5 PC recoil kick + horizontal drift + smooth recovery when stopping fire!
+    const recoilClimb = armedWeapon === 'rifle' ? 0.017 : armedWeapon === 'smg' ? 0.009 : 0.014;
+    const recoilSide = (Math.random() - 0.5) * (armedWeapon === 'smg' ? 0.008 : 0.0045);
+    const aimScale = this.isAiming ? (this.isCrouching ? 0.52 : 0.68) : 1.1;
+    const kickP = recoilClimb * aimScale;
+    const kickY = recoilSide * aimScale;
+    const minPitch = this.playerVehicle ? -0.58 : -1.15;
+    this.targetCameraPitch = THREE.MathUtils.clamp(this.targetCameraPitch - kickP, minPitch, 1.12);
+    this.targetCameraYaw += kickY;
+    this.recoilReturnPitch = Math.min(0.14, this.recoilReturnPitch + kickP);
+    this.recoilReturnYaw = THREE.MathUtils.clamp(this.recoilReturnYaw + kickY, -0.05, 0.05);
     this.recoilKickArm = Math.min(0.28, this.recoilKickArm + (armedWeapon === 'rifle' ? 0.14 : 0.095));
-    this.reticleBloom = Math.min(1.0, this.reticleBloom + (armedWeapon === 'smg' ? 0.22 : armedWeapon === 'rifle' ? 0.28 : 0.25));
+    const prevBloom = this.reticleBloom;
+    this.reticleBloom = Math.min(1.0, this.reticleBloom + (armedWeapon === 'smg' ? 0.2 : armedWeapon === 'rifle' ? 0.26 : 0.22));
 
     if (this.settings.cameraShake) {
-      const shakeBase = armedWeapon === 'rifle' ? 0.15 : armedWeapon === 'smg' ? 0.075 : 0.11;
-      this.cameraShake = Math.max(this.cameraShake, this.isAiming ? shakeBase * 0.58 : shakeBase);
+      const shakeBase = armedWeapon === 'rifle' ? 0.13 : armedWeapon === 'smg' ? 0.068 : 0.095;
+      this.cameraShake = Math.max(this.cameraShake, this.isAiming ? shakeBase * 0.54 : shakeBase);
     }
 
     // Orient player body directly toward camera yaw when firing so gun always faces target
@@ -3337,12 +5004,14 @@ export class ViceGameEngine {
       this.playerRig.group.updateMatrixWorld(true);
     }
 
-    // Exact 3D center crosshair ray from camera (+ realistic spread bloom)
+    // Exact 3D center crosshair ray from camera (first ADS shot is razor-sharp like GTA 5 PC!)
     _rayOrigin.copy(this.camera.position);
     this.camera.getWorldDirection(_rayDir);
-    const spreadRad = spec.spread * (this.isAiming ? 0.22 : 0.85) * (0.6 + this.reticleBloom * 0.9);
+    const firstShotAccurate = this.isAiming && prevBloom < 0.08;
+    const spreadRad = firstShotAccurate
+      ? 0.0012
+      : spec.spread * (this.isAiming ? 0.26 : 0.9) * (0.45 + prevBloom * 0.95);
     if (spreadRad > 0.0005) {
-      // Tangent spread perpendicular to ray
       const rightX = Math.cos(this.cameraYaw);
       const rightZ = -Math.sin(this.cameraYaw);
       const sH = (Math.random() - 0.5) * spreadRad;
@@ -3359,13 +5028,26 @@ export class ViceGameEngine {
     const pz = this.playerVehicle ? this.playerVehicle.z : this.playerZ;
     const projDist = (px - _rayOrigin.x) * _rayDir.x + (py - _rayOrigin.y) * _rayDir.y + (pz - _rayOrigin.z) * _rayDir.z;
     const minRayT = Math.max(this.playerVehicle ? 1.8 : 0.45, projDist + (this.playerVehicle ? 1.6 : 0.35));
-    const maxRange = spec.range + 40;
+    const maxRange = Math.max(spec.range + 95, 175);
     let bestT = maxRange;
-    let hitKind: 'none' | 'ped' | 'barrel' | 'vehicle' | 'roadblock' | 'building' | 'ground' | 'water' = 'none';
+    let hitKind:
+      | 'none'
+      | 'ped'
+      | 'driver'
+      | 'barrel'
+      | 'vehicle'
+      | 'chopper'
+      | 'chopperGunner'
+      | 'roadblock'
+      | 'building'
+      | 'ground'
+      | 'water' = 'none';
     let hitHeadshot = false;
+    let hitChopperPart: 'hull' | 'tail' | 'leftGunner' | 'rightGunner' = 'hull';
     let hitPed: PedEntity | null = null;
     let hitBarrel: BarrelEntity | null = null;
     let hitVehicle: VehicleEntity | null = null;
+    let hitDriverVehicle: VehicleEntity | null = null;
     let hitRoadblock: (typeof this.roadblocks)[number] | null = null;
 
     // 1. Buildings & Walk-in shop walls (bullets impact walls with concrete dust!)
@@ -3381,6 +5063,33 @@ export class ViceGameEngine {
         bestT = t;
         hitKind = 'building';
       }
+    }
+
+    // 1a. Solid poles, traffic lights, street lamps & tree trunks
+    for (const p of this.city.propColliders) {
+      const t = this.intersectRayCylinderY(
+        _rayOrigin.x, _rayOrigin.y, _rayOrigin.z,
+        _rayDir.x, _rayDir.y, _rayDir.z,
+        p.x, p.z, p.radius, p.height,
+        minRayT, bestT
+      );
+      if (t < bestT) {
+        bestT = t;
+        hitKind = 'building';
+      }
+    }
+
+    // 1b. Police Helicopter & 2 independently shootable side gunners (MG left + Sniper right!)
+    const chHit = this.getChopperHit(
+      _rayOrigin.x, _rayOrigin.y, _rayOrigin.z,
+      _rayDir.x, _rayDir.y, _rayDir.z,
+      minRayT, bestT
+    );
+    if (chHit) {
+      bestT = chHit.t;
+      hitChopperPart = chHit.part;
+      hitKind = chHit.part === 'leftGunner' || chHit.part === 'rightGunner' ? 'chopperGunner' : 'chopper';
+      hitHeadshot = chHit.isCrit;
     }
 
     // 2. Pedestrians / Cops / Enemies (true Head Sphere + Body AABB for Headshots!)
@@ -3435,12 +5144,24 @@ export class ViceGameEngine {
       }
     }
 
-    // 4. All Vehicles (metallic sparks, damage & explosions when destroyed!)
+    // 4. All Vehicles & Shootable Drivers (GTA 6 windshield/open-top driver shooting BEFORE car hull!)
     for (const v of this.vehicles) {
       if (v === this.playerVehicle || v.destroyed) continue;
+      const drvHit = this.getVehicleDriverHit(
+        v, _rayOrigin.x, _rayOrigin.y, _rayOrigin.z,
+        _rayDir.x, _rayDir.y, _rayDir.z,
+        minRayT, bestT
+      );
+      if (drvHit) {
+        bestT = drvHit.t;
+        hitKind = 'driver';
+        hitHeadshot = drvHit.isHeadshot;
+        hitDriverVehicle = v;
+        continue;
+      }
       const vSpec = VEHICLE_SPECS[v.type];
       const hw = Math.max(vSpec.width, vSpec.length) * 0.42;
-      const vh = v.type === 'bus' ? 3.0 : v.type === 'truck' ? 2.4 : v.type === 'bike' ? 1.45 : 1.72;
+      const vh = v.type === 'bus' ? 2.6 : v.type === 'truck' || v.type === 'ambulance' ? 2.15 : isTwoWheelerType(v.type) ? 1.1 : v.type === 'suv' ? 1.65 : 1.18;
       const t = this.intersectRayAABB(
         _rayOrigin.x, _rayOrigin.y, _rayOrigin.z,
         _rayDir.x, _rayDir.y, _rayDir.z,
@@ -3554,6 +5275,8 @@ export class ViceGameEngine {
       }
       hitPed.hp -= dmg;
       if (hitPed.hp <= 0) {
+        this.killConfirmTimer = 0.24;
+        this.hitmarkerTimer = 0.24;
         this.eliminatePed(hitPed);
         if (hitHeadshot && (hitPed.isEnemy || hitPed.isCop || hitPed.personality === 'thief')) {
           this.addCombo(200, 'Bắn Trúng Đầu!');
@@ -3561,11 +5284,168 @@ export class ViceGameEngine {
       } else if (!hitPed.isEnemy && this.wantedStars === 0) {
         this.addWantedHeat(22);
       }
+    } else if (hitKind === 'driver' && hitDriverVehicle && hitDriverVehicle.driverRig) {
+      const dmg = hitHeadshot ? spec.damage * 2.6 : spec.damage;
+      this.hitmarkerTimer = hitHeadshot ? 0.24 : 0.14;
+      if (hitHeadshot) this.headshotTimer = 0.24;
+      this.audio.playHitmarker();
+      this.spawnParticle(
+        _vec3B.x, _vec3B.y, _vec3B.z,
+        hitHeadshot ? 0xffd23f : 0xff4d6d,
+        -_rayDir.x * 2.2, 1.8, -_rayDir.z * 2.2,
+        hitHeadshot ? 0.3 : 0.2,
+        hitHeadshot ? 0.85 : 0.55,
+        1.5,
+        true
+      );
+      // Windshield glass shatter sparks for unmistakable GTA 6 cabin hit feedback!
+      if (hitDriverVehicle.type !== 'bike') {
+        for (let i = 0; i < 3; i++) {
+          this.spawnParticle(
+            _vec3B.x, _vec3B.y + 0.05, _vec3B.z,
+            0xe0f2fe,
+            -_rayDir.x * 2.4 + (Math.random() - 0.5) * 3.0,
+            1.4 + Math.random() * 1.6,
+            -_rayDir.z * 2.4 + (Math.random() - 0.5) * 3.0,
+            0.14,
+            0.42,
+            0.8,
+            true
+          );
+        }
+      }
+      const curHp = (hitDriverVehicle.driverHp ?? 40) - dmg;
+      hitDriverVehicle.driverHp = curHp;
+      if (curHp <= 0) {
+        hitDriverVehicle.driverAlive = false;
+        hitDriverVehicle.driverDeadSwerve = (Math.random() > 0.5 ? 1 : -1) * (0.35 + Math.random() * 0.25);
+        // Slump dead driver dramatically onto steering wheel & slam brake lights on (GTA 6!)
+        const dr = hitDriverVehicle.driverRig;
+        hitDriverVehicle.rig.brakeLightsMat.emissiveIntensity = 4.2;
+        if (isTwoWheelerType(hitDriverVehicle.type)) {
+          this.spawnFallingGunner(_vec3B, false);
+          dr.group.visible = false;
+        } else {
+          if (dr.torsoGroup) dr.torsoGroup.rotation.set(0.95, 0, hitDriverVehicle.driverDeadSwerve * 0.65);
+          if (dr.headGroup) dr.headGroup.rotation.set(0.62, 0, hitDriverVehicle.driverDeadSwerve * 0.5);
+          dr.leftArm.rotation.set(-0.25, 0, 0.5);
+          dr.rightArm.rotation.set(-0.25, 0, -0.5);
+        }
+        if (!hitDriverVehicle.isParked && Math.abs(hitDriverVehicle.speed) > 4) {
+          this.audio.playHorn();
+        }
+        this.killConfirmTimer = 0.28;
+        this.hitmarkerTimer = 0.28;
+        const role = hitDriverVehicle.driverRole ?? 'civilian';
+        if (role === 'cop' || role === 'swat') {
+          this.addCash(role === 'swat' ? 350 : 200, hitHeadshot ? 'Bắn Trúng Đầu CSGT!' : 'Hạ Lái Xe CSGT!');
+          this.addCombo(hitHeadshot ? 300 : 180, hitHeadshot ? 'Headshot Tài Xế!' : 'Hạ Tài Xế!');
+          this.addWantedHeat(48);
+        } else if (role === 'guard') {
+          this.addCash(300, 'Hạ Tài Xế Xe Tiền!');
+          this.addWantedHeat(45);
+        } else {
+          this.addCombo(hitHeadshot ? 200 : 100, hitHeadshot ? 'Bắn Trúng Đầu Tài Xế!' : 'Bắn Hạ Tài Xế!');
+          this.addWantedHeat(28);
+        }
+      } else {
+        this.addWantedHeat(hitDriverVehicle.isPolice ? 32 : 18);
+      }
+    } else if (hitKind === 'chopperGunner' && this.chopper) {
+      const isLeft = hitChopperPart === 'leftGunner';
+      const dmg = hitHeadshot ? spec.damage * 2.5 : spec.damage;
+      this.hitmarkerTimer = hitHeadshot ? 0.24 : 0.14;
+      if (hitHeadshot) this.headshotTimer = 0.24;
+      this.audio.playHitmarker();
+      this.spawnParticle(
+        _vec3B.x, _vec3B.y, _vec3B.z,
+        hitHeadshot ? 0xffd23f : 0xff4d6d,
+        -_rayDir.x * 2.6, 1.8, -_rayDir.z * 2.6,
+        0.28,
+        hitHeadshot ? 0.9 : 0.62,
+        1.6,
+        true
+      );
+      if (isLeft) {
+        this.leftGunnerHp -= dmg;
+        if (this.leftGunnerHp <= 0 && this.leftGunnerAlive) {
+          this.leftGunnerAlive = false;
+          this.chopper.leftGunner.group.visible = false;
+          this.chopper.leftGunner.muzzleFlash.visible = false;
+          this.spawnFallingGunner(_vec3B, false);
+          this.killConfirmTimer = 0.3;
+          this.hitmarkerTimer = 0.3;
+          this.addCash(450, hitHeadshot ? 'Headshot Xạ Thủ MG!' : 'Hạ Xạ Thủ Súng Máy!');
+          this.addCombo(380, 'Hạ Lính Trực Thăng!');
+        }
+      } else {
+        this.rightGunnerHp -= dmg;
+        if (this.rightGunnerHp <= 0 && this.rightGunnerAlive) {
+          this.rightGunnerAlive = false;
+          this.rightGunnerAimTimer = 0;
+          this.chopper.rightGunner.group.visible = false;
+          this.chopper.rightGunner.muzzleFlash.visible = false;
+          this.chopper.sniperLaser.visible = false;
+          this.spawnFallingGunner(_vec3B, true);
+          this.killConfirmTimer = 0.3;
+          this.hitmarkerTimer = 0.3;
+          this.addCash(500, hitHeadshot ? 'Headshot Lính Bắn Tỉa!' : 'Hạ Lính Bắn Tỉa!');
+          this.addCombo(420, 'Hạ Lính Bắn Tỉa!');
+        }
+      }
+    } else if (hitKind === 'chopper' && this.chopper) {
+      const isTail = hitChopperPart === 'tail';
+      const dmg = isTail ? spec.damage * 2.2 : spec.damage;
+      this.chopperHp -= dmg;
+      this.chopperHitFlashTimer = 0.09;
+      this.hitmarkerTimer = isTail ? 0.22 : 0.14;
+      if (isTail) this.headshotTimer = 0.22;
+      this.audio.playHitmarker();
+      for (let i = 0; i < (isTail ? 6 : 4); i++) {
+        this.spawnParticle(
+          _vec3B.x, _vec3B.y, _vec3B.z,
+          isTail ? 0xffd23f : 0xffae42,
+          -_rayDir.x * 3.5 + (Math.random() - 0.5) * 4,
+          (Math.random() - 0.5) * 3.5,
+          -_rayDir.z * 3.5 + (Math.random() - 0.5) * 4,
+          0.3,
+          isTail ? 0.95 : 0.68,
+          1.6,
+          true
+        );
+      }
+      if (this.chopperHp <= 0 && !this.chopperCrashing) {
+        this.chopperHp = 0;
+        this.chopperCrashing = true;
+        this.chopperCrashTimer = 1.65;
+        this.chopper.sniperLaser.visible = false;
+        this.chopper.leftGunner.muzzleFlash.visible = false;
+        this.chopper.rightGunner.muzzleFlash.visible = false;
+        if (this.leftGunnerAlive) {
+          this.leftGunnerAlive = false;
+          this.chopper.leftGunner.group.getWorldPosition(_gunnerHeadWorld);
+          this.chopper.leftGunner.group.visible = false;
+          this.spawnFallingGunner(_gunnerHeadWorld, false);
+        }
+        if (this.rightGunnerAlive) {
+          this.rightGunnerAlive = false;
+          this.chopper.rightGunner.group.getWorldPosition(_gunnerHeadWorld);
+          this.chopper.rightGunner.group.visible = false;
+          this.spawnFallingGunner(_gunnerHeadWorld, true);
+        }
+        this.killConfirmTimer = 0.42;
+        this.hitmarkerTimer = 0.42;
+        this.addCash(1500, 'Bắn Hạ Trực Thăng!');
+        this.addCombo(900, 'Hạ Trực Thăng CSGT!');
+        this.triggerViceTok('Trực thăng cảnh sát vừa bị bắn rơi giữa bầu trời Sài Gòn!', 420);
+        this.cameraShake = Math.max(this.cameraShake, 0.38);
+      }
     } else if (hitKind === 'barrel' && hitBarrel) {
       hitBarrel.alive = false;
       hitBarrel.respawnTimer = 25;
       hitBarrel.mesh.visible = false;
-      this.hitmarkerTimer = 0.18;
+      this.hitmarkerTimer = 0.22;
+      this.killConfirmTimer = 0.22;
       this.audio.playHitmarker();
       this.triggerExplosion(hitBarrel.x, hitBarrel.z);
     } else if (hitKind === 'vehicle' && hitVehicle) {
@@ -3586,6 +5466,8 @@ export class ViceGameEngine {
       }
       hitVehicle.health -= spec.damage * (hitVehicle.isCashTruck ? 0.9 : 0.75);
       if (hitVehicle.health <= 0) {
+        this.killConfirmTimer = 0.28;
+        this.hitmarkerTimer = 0.28;
         if (hitVehicle.isCashTruck) {
           this.lootCashTruck(hitVehicle);
         } else {
@@ -3657,10 +5539,14 @@ export class ViceGameEngine {
       const next = this.resolveBuildingCollision(
         this.playerX + this.rollDirX * rollSpeed * dt,
         this.playerZ + this.rollDirZ * rollSpeed * dt,
-        0.55
+        0.55,
+        true,
+        this.playerY
       );
-      this.playerX = next.x;
-      this.playerZ = next.z;
+      const vsVeh = this.resolveActorVsVehicles(next.x, next.z, this.playerY, 0.55);
+      const finalRoll = this.resolveBuildingCollision(vsVeh.x, vsVeh.z, 0.55, true, this.playerY);
+      this.playerX = finalRoll.x;
+      this.playerZ = finalRoll.z;
       this.playerHeading = Math.atan2(-this.rollDirX, -this.rollDirZ);
       this.playerRig.group.position.set(this.playerX, this.playerY + 0.15, this.playerZ);
       this.playerRig.group.rotation.y = this.playerHeading;
@@ -3710,9 +5596,17 @@ export class ViceGameEngine {
 
       const targetHeading = this.isAiming ? this.cameraYaw : Math.atan2(-vx, -vz);
       this.playerHeading += normalizeAngle(targetHeading - this.playerHeading) * Math.min(1, dt * 14);
-      const next = this.resolveBuildingCollision(this.playerX + vx * speed * dt, this.playerZ + vz * speed * dt, 0.55);
-      this.playerX = next.x;
-      this.playerZ = next.z;
+      const next = this.resolveBuildingCollision(
+        this.playerX + vx * speed * dt,
+        this.playerZ + vz * speed * dt,
+        0.55,
+        true,
+        this.playerY
+      );
+      const vsVeh = this.resolveActorVsVehicles(next.x, next.z, this.playerY, 0.55);
+      const finalPos = this.resolveBuildingCollision(vsVeh.x, vsVeh.z, 0.55, true, this.playerY);
+      this.playerX = finalPos.x;
+      this.playerZ = finalPos.z;
 
       this.playerWalkPhase += dt * (sprinting ? 13 : this.isCrouching ? 5.5 : 8.5);
       const swing = Math.sin(this.playerWalkPhase) * (sprinting ? 0.72 : this.isCrouching ? 0.28 : 0.48);
@@ -3773,6 +5667,16 @@ export class ViceGameEngine {
         if (this.playerRig.headGroup) {
           this.playerRig.headGroup.rotation.x = THREE.MathUtils.damp(this.playerRig.headGroup.rotation.x, 0, 12, dt);
         }
+      }
+    }
+
+    // Even while standing still, moving vehicles cannot drive straight through the player
+    if (len <= 0.05) {
+      const vsVeh = this.resolveActorVsVehicles(this.playerX, this.playerZ, this.playerY, 0.55);
+      if (vsVeh.x !== this.playerX || vsVeh.z !== this.playerZ) {
+        const finalPos = this.resolveBuildingCollision(vsVeh.x, vsVeh.z, 0.55);
+        this.playerX = finalPos.x;
+        this.playerZ = finalPos.z;
       }
     }
 
@@ -3922,7 +5826,7 @@ export class ViceGameEngine {
   private updatePlayerVehicle(dt: number): { isDrifting: boolean; nitroActive: boolean } {
     const v = this.playerVehicle!;
     const spec = VEHICLE_SPECS[v.type];
-    const isBike = v.type === 'bike';
+    const isBike = isTwoWheelerType(v.type);
     const isBoat = isWatercraftType(v.type);
     const isJetski = v.type === 'jetski';
     const kb = this.settings.keybinds;
@@ -3942,18 +5846,68 @@ export class ViceGameEngine {
       throttle > 0 &&
       !this.waterFlooded;
 
+    // GTA 6 Slipstream (drafting close behind traffic charges Nitro & boosts speed!)
+    this.slipstreaming = false;
+    if (!isBoat && v.speed > 18) {
+      const fX = -Math.sin(v.heading);
+      const fZ = -Math.cos(v.heading);
+      for (const other of this.vehicles) {
+        if (other === v || other.destroyed) continue;
+        const dx = other.x - v.x;
+        const dz = other.z - v.z;
+        const ahead = dx * fX + dz * fZ;
+        if (ahead > 5 && ahead < 24) {
+          const lat = Math.abs(dx * -fZ + dz * fX);
+          if (lat < 2.6) {
+            this.slipstreaming = true;
+            break;
+          }
+        }
+      }
+    }
+
     const nitroDrain = 30 * Math.pow(0.82, this.upgrades.nitroLevel);
-    const nitroRegen = 10 * (1 + this.upgrades.nitroLevel * 0.12);
+    const nitroRegen = 10 * (1 + this.upgrades.nitroLevel * 0.12) * (this.slipstreaming ? 2.4 : 1.0);
     if (nitroPressed) this.nitro = Math.max(0, this.nitro - dt * nitroDrain);
     else this.nitro = Math.min(100, this.nitro + dt * nitroRegen);
 
+    // GTA 6 Exhaust Backfire pop when lifting off throttle at high speed!
+    this.backfireCooldown = Math.max(0, this.backfireCooldown - dt);
+    if (
+      !isBoat &&
+      this.prevThrottle > 0.5 &&
+      throttle <= 0 &&
+      v.speed > 26 &&
+      this.backfireCooldown <= 0 &&
+      (v.type === 'supercar' || v.type === 'jdm' || v.type === 'muscle' || isTwoWheelerType(v.type) || v.type === 'convertible')
+    ) {
+      this.backfireCooldown = 0.75;
+      const exX = v.x + Math.sin(v.heading) * (spec.length * 0.52);
+      const exZ = v.z + Math.cos(v.heading) * (spec.length * 0.52);
+      this.spawnParticle(
+        exX,
+        v.y + 0.42,
+        exZ,
+        0xff8a24,
+        Math.sin(v.heading) * 3.2,
+        0.5,
+        Math.cos(v.heading) * 3.2,
+        0.16,
+        0.55,
+        0,
+        true
+      );
+      this.cameraShake = Math.max(this.cameraShake, 0.045);
+    }
+    this.prevThrottle = throttle;
+
     const engineSpeedMult = 1 + this.upgrades.engineLevel * 0.08;
     const engineAccelMult = 1 + this.upgrades.engineLevel * 0.12;
-    const maxSpd = spec.maxSpeed * engineSpeedMult * (nitroPressed ? 1.32 : 1.0);
+    const maxSpd = spec.maxSpeed * engineSpeedMult * (nitroPressed ? 1.32 : this.slipstreaming ? 1.12 : 1.0);
     if (this.waterFlooded) {
       v.speed *= Math.exp(-3.4 * dt);
     } else if (throttle > 0) {
-      v.speed += spec.accel * engineAccelMult * (nitroPressed ? 1.85 : 1) * dt;
+      v.speed += spec.accel * engineAccelMult * (nitroPressed ? 1.85 : this.slipstreaming ? 1.25 : 1) * dt;
     } else if (throttle < 0) {
       v.speed -= (v.speed > 2 ? spec.brake : spec.accel * 0.65) * dt;
     } else {
@@ -4038,8 +5992,14 @@ export class ViceGameEngine {
       const nextGround = this.city.getGroundHeight(nextX, nextZ).y;
       const nextWaterY = this.city.getWaterSurfaceY(nextX, nextZ, this.elapsed);
       if (nextWater || nextGround < nextWaterY + 0.18) {
-        v.x = THREE.MathUtils.clamp(nextX, -260, 455);
-        v.z = THREE.MathUtils.clamp(nextZ, -315, 315);
+        const boatRes = this.resolveVehicleWorldCollision(nextX, nextZ, v.heading, spec, true, nextWaterY);
+        if (boatRes.hit && Math.abs(v.speed) > 6) {
+          this.audio.playCrash(Math.abs(v.speed) / 45);
+          this.cameraShake = Math.max(this.cameraShake, Math.min(0.32, Math.abs(v.speed) / 95));
+          v.speed *= -0.25;
+        }
+        v.x = THREE.MathUtils.clamp(boatRes.x, -260, 455);
+        v.z = THREE.MathUtils.clamp(boatRes.z, -315, 315);
       } else {
         v.speed *= 0.25;
         v.lateralVel = 0;
@@ -4092,17 +6052,42 @@ export class ViceGameEngine {
         }
       }
     } else {
-      const resolved = this.resolveBuildingCollision(nextX, nextZ, spec.width * 0.62, true);
-      if (resolved.hit && Math.abs(v.speed) > 8) {
+      // Swept sub-stepping eliminates tunneling through thin poles, traffic lights, flags & bridge guardrails at high speed!
+      const moveDist = Math.hypot(nextX - v.x, nextZ - v.z);
+      const steps = Math.max(1, Math.min(14, Math.ceil(moveDist / 0.35)));
+      let cx = v.x;
+      let cz = v.z;
+      let hitAny = false;
+      let hitBarrel: BarrelEntity | undefined;
+      for (let st = 1; st <= steps; st++) {
+        const t = st / steps;
+        const stepX = v.x + (nextX - v.x) * t;
+        const stepZ = v.z + (nextZ - v.z) * t;
+        const stepRes = this.resolveVehicleWorldCollision(stepX, stepZ, v.heading, spec, true, v.y);
+        cx = stepRes.x;
+        cz = stepRes.z;
+        if (stepRes.hit) {
+          hitAny = true;
+          if (stepRes.hitBarrel && !hitBarrel) hitBarrel = stepRes.hitBarrel;
+          break;
+        }
+      }
+      if (hitBarrel && hitBarrel.alive && Math.abs(v.speed) > 12) {
+        hitBarrel.alive = false;
+        hitBarrel.respawnTimer = 25;
+        hitBarrel.mesh.visible = false;
+        this.triggerExplosion(hitBarrel.x, hitBarrel.z);
+      }
+      if (hitAny && Math.abs(v.speed) > 8) {
         this.audio.playCrash(Math.abs(v.speed) / 40);
         this.cameraShake = Math.max(this.cameraShake, Math.min(0.45, Math.abs(v.speed) / 90));
         const armorDmgMult = Math.pow(0.82, this.upgrades.armorLevel);
         v.health = Math.max(15, v.health - Math.abs(v.speed) * 0.38 * armorDmgMult);
         v.speed *= -0.25;
-        this.spawnParticle(resolved.x, 1.0, resolved.z, 0xffd27d, 0, 3, 0, 0.25, 0.6, 1.4, true);
+        this.spawnParticle(cx, Math.max(1.0, v.y + 0.9), cz, 0xffd27d, 0, 3, 0, 0.25, 0.6, 1.4, true);
       }
-      v.x = resolved.x;
-      v.z = resolved.z;
+      v.x = cx;
+      v.z = cz;
 
       const ground = this.city.getGroundHeight(v.x, v.z);
       const waterY = this.city.getWaterSurfaceY(v.x, v.z, this.elapsed);
@@ -4205,21 +6190,70 @@ export class ViceGameEngine {
       for (const p of v.rig.frontSteerPivots) p.rotation.y = v.steerAngle;
       if (v.rig.steeringWheel) v.rig.steeringWheel.rotation.z = -v.steerAngle * 2.2;
 
-      // Subtle steering feedback animation for visible driver
-      const activeDriver = isPlayerCar ? this.playerRig : v.driverRig;
+      // Subtle steering feedback animation for visible LIVE driver
+      const activeDriver = isPlayerCar ? this.playerRig : v.driverAlive !== false ? v.driverRig : undefined;
       if (activeDriver) {
-        activeDriver.leftArm.rotation.z = (v.type === 'bike' ? 0.14 : 0.18) - v.steerAngle * 0.45;
-        activeDriver.rightArm.rotation.z = (v.type === 'bike' ? -0.14 : -0.18) - v.steerAngle * 0.45;
+        activeDriver.leftArm.rotation.z = (isTwoWheelerType(v.type) ? 0.14 : 0.18) - v.steerAngle * 0.45;
+        activeDriver.rightArm.rotation.z = (isTwoWheelerType(v.type) ? -0.14 : -0.18) - v.steerAngle * 0.45;
         if (activeDriver.headGroup) {
           activeDriver.headGroup.rotation.y = THREE.MathUtils.clamp(v.steerAngle * 0.55, -0.35, 0.35);
         }
       }
 
-      if (v.isPolice && v.rig.policeLightRed && v.rig.policeLightBlue) {
-        v.lightPhase += dt * (this.wantedStars > 0 ? 12 : 4);
+      // Spring-damped hinged car doors (smooth wide swing open, punchy slam shut!)
+      if (Math.abs(v.speed) > 4.2 && this.vehicleAnim?.vehicle !== v) {
+        if ((v.leftDoorTarget ?? 0) > 0.05) {
+          v.leftDoorTarget = 0;
+          if (isPlayerCar) this.audio.playDoorSlam();
+        }
+        if ((v.rightDoorTarget ?? 0) > 0.05) {
+          v.rightDoorTarget = 0;
+        }
+      }
+      const lTarget = v.leftDoorTarget ?? 0;
+      const rTarget = v.rightDoorTarget ?? 0;
+      const lDamp = lTarget > (v.leftDoorAngle ?? 0) ? 8.5 : 15;
+      const rDamp = rTarget > (v.rightDoorAngle ?? 0) ? 8.5 : 15;
+      v.leftDoorAngle = THREE.MathUtils.damp(v.leftDoorAngle ?? 0, lTarget, lDamp, dt);
+      v.rightDoorAngle = THREE.MathUtils.damp(v.rightDoorAngle ?? 0, rTarget, rDamp, dt);
+      if (v.rig.frontLeftDoor) v.rig.frontLeftDoor.rotation.y = -v.leftDoorAngle;
+      if (v.rig.frontRightDoor) v.rig.frontRightDoor.rotation.y = v.rightDoorAngle;
+
+      // Airboat caged fan propeller spin & twin vertical steering rudders
+      if (v.rig.spinningPropeller) {
+        const spinRate = v.destroyed ? 0 : 9.5 + Math.abs(v.speed) * 1.45;
+        v.rig.spinningPropeller.rotation.z += dt * spinRate;
+      }
+      if (v.rig.rudders && v.rig.rudders.length > 0) {
+        for (const r of v.rig.rudders) {
+          r.rotation.y = v.steerAngle * 0.72;
+        }
+      }
+
+      if ((v.isPolice || v.rig.isAmbulance) && v.rig.policeLightRed && v.rig.policeLightBlue) {
+        v.lightPhase += dt * (v.rig.isAmbulance ? 9.5 : this.wantedStars > 0 ? 12 : 4);
         const flash = Math.sin(v.lightPhase) > 0;
         v.rig.policeLightRed.color.setHex(flash ? 0xff1133 : 0x330811);
         v.rig.policeLightBlue.color.setHex(flash ? 0x0a1c38 : 0x22aaff);
+      }
+
+      // Damaged vehicle hood smoke -> black smoke -> engine fire warning (GTA 6 style!)
+      if (!v.destroyed && v.health < v.maxHealth * 0.48 && Math.random() < (v.health < v.maxHealth * 0.25 ? 0.55 : 0.24)) {
+        const fwdX = -Math.sin(v.heading);
+        const fwdZ = -Math.cos(v.heading);
+        const severe = v.health < v.maxHealth * 0.25;
+        this.spawnParticle(
+          v.x + fwdX * 1.45 + (Math.random() - 0.5) * 0.45,
+          v.y + 1.15,
+          v.z + fwdZ * 1.45 + (Math.random() - 0.5) * 0.45,
+          severe && Math.random() < 0.45 ? 0xff7b24 : severe ? 0x26262e : 0x9aa4b2,
+          (Math.random() - 0.5) * 0.9,
+          2.1 + Math.random() * 1.6,
+          (Math.random() - 0.5) * 0.9,
+          0.65,
+          0.42,
+          1.45
+        );
       }
 
       if (!isPlayerCar && !v.destroyed) {
@@ -4231,8 +6265,8 @@ export class ViceGameEngine {
           const wavePitch = Math.sin(v.x * 0.068 + this.elapsed * 1.45 + 0.6) * 0.05;
           const waveRoll = Math.cos(-v.z * 0.055 + this.elapsed * 1.15) * 0.06;
 
-          if (v.isParked) {
-            v.speed = THREE.MathUtils.damp(v.speed, 0, 5, dt);
+          if (v.isParked || v.aiHijackHold) {
+            v.speed = THREE.MathUtils.damp(v.speed, 0, 8, dt);
             v.rig.bodyTilt.rotation.x = wavePitch;
             v.rig.bodyTilt.rotation.z = waveRoll;
           } else if (v.isPolice && this.wantedStars > 0 && this.city.isWater(px, pz)) {
@@ -4294,9 +6328,27 @@ export class ViceGameEngine {
           continue;
         }
 
-        if (v.isParked) {
-          v.speed = THREE.MathUtils.damp(v.speed, 0, 5, dt);
-          v.steerAngle = THREE.MathUtils.damp(v.steerAngle, 0, 5, dt);
+        if (v.driverAlive === false && v.driverRig) {
+          // Driver shot dead inside cabin -> vehicle swerves gently and coasts to a stop (GTA 6!)
+          v.speed = THREE.MathUtils.damp(v.speed, 0, 2.6, dt);
+          if (Math.abs(v.speed) > 0.6) {
+            const sw = v.driverDeadSwerve ?? 0;
+            v.heading = normalizeAngle(v.heading + sw * dt * Math.min(1, Math.abs(v.speed) / 8));
+            v.steerAngle = THREE.MathUtils.damp(v.steerAngle, sw * 0.7, 5, dt);
+            const next = this.resolveBuildingCollision(
+              v.x - Math.sin(v.heading) * v.speed * dt,
+              v.z - Math.cos(v.heading) * v.speed * dt,
+              1.5
+            );
+            if (next.hit) v.speed *= 0.25;
+            v.x = next.x;
+            v.z = next.z;
+          } else {
+            v.steerAngle = THREE.MathUtils.damp(v.steerAngle, 0, 5, dt);
+          }
+        } else if (v.isParked || v.aiHijackHold) {
+          v.speed = THREE.MathUtils.damp(v.speed, 0, 8, dt);
+          v.steerAngle = THREE.MathUtils.damp(v.steerAngle, 0, 6, dt);
         } else if (v.isPolice && this.wantedStars > 0) {
           const tier = WANTED_TIERS[this.wantedStars];
           const copIdx = Math.max(0, copList.indexOf(v));
@@ -4341,8 +6393,9 @@ export class ViceGameEngine {
             // Stop cleanly in tactical angled barricade stance & deploy real foot officers!
             v.speed = THREE.MathUtils.damp(v.speed, 0, 5.8, dt);
             v.steerAngle = THREE.MathUtils.damp(v.steerAngle, 0.25 * (copIdx % 2 === 0 ? 1 : -1), 5, dt);
-            v.x += sepX * dt * 0.4;
-            v.z += sepZ * dt * 0.4;
+            const copSep = this.resolveBuildingCollision(v.x + sepX * dt * 0.4, v.z + sepZ * dt * 0.4, 1.65, false);
+            v.x = copSep.x;
+            v.z = copSep.z;
             v.deployCooldown = Math.max(0, (v.deployCooldown ?? 0) - dt);
             if (v.deployCooldown <= 0 && this.phase === 'playing') {
               this.deployFootOfficer(v);
@@ -4370,8 +6423,12 @@ export class ViceGameEngine {
               false
             );
             if (next.hit) {
-              v.heading = normalizeAngle(v.heading + 1.15 * dt);
-              v.speed *= 0.45;
+              v.aiStuckTimer = (v.aiStuckTimer ?? 0) + dt;
+              const slideDir = copIdx % 2 === 0 ? 1 : -1;
+              v.heading = normalizeAngle(v.heading + slideDir * (v.aiStuckTimer > 0.6 ? 2.4 : 1.35) * dt);
+              v.speed *= v.aiStuckTimer > 0.6 ? -0.35 : 0.48;
+            } else {
+              v.aiStuckTimer = 0;
             }
             v.x = next.x;
             v.z = next.z;
@@ -4514,7 +6571,14 @@ export class ViceGameEngine {
 
           const nextX = v.x - Math.sin(v.heading) * v.speed * dt;
           const nextZ = v.z - Math.cos(v.heading) * v.speed * dt;
-          const resolved = this.resolveBuildingCollision(nextX, nextZ, 1.5);
+          const resolved = this.resolveVehicleWorldCollision(
+            nextX,
+            nextZ,
+            v.heading,
+            VEHICLE_SPECS[v.type],
+            true,
+            v.y
+          );
           if (resolved.hit) {
             v.heading = normalizeAngle(v.heading + 1.05 * dt);
             v.speed *= 0.52;
@@ -4531,11 +6595,13 @@ export class ViceGameEngine {
       }
 
       // Near-miss high-speed bonus & collisions!
-      if (!isPlayerCar && this.playerVehicle && !v.destroyed) {
+      if (!isPlayerCar && this.playerVehicle && !v.destroyed && Math.abs(v.y - this.playerVehicle.y) < 2.5) {
         const dx = this.playerVehicle.x - v.x;
         const dz = this.playerVehicle.z - v.z;
         const dist = Math.hypot(dx, dz);
-        const minDist = v.type === 'bike' || this.playerVehicle.type === 'bike' ? 2.5 : 3.4;
+        const minDist =
+          (VEHICLE_SPECS[v.type].width + VEHICLE_SPECS[this.playerVehicle.type].width) * 0.55 +
+          (isTwoWheelerType(v.type) || isTwoWheelerType(this.playerVehicle.type) ? 0.5 : 0.7);
 
         if (
           dist > minDist &&
@@ -4551,10 +6617,24 @@ export class ViceGameEngine {
           const push = (minDist - dist) * 0.55;
           const nx = dx / dist;
           const nz = dz / dist;
-          this.playerVehicle.x += nx * push;
-          this.playerVehicle.z += nz * push;
-          v.x -= nx * push;
-          v.z -= nz * push;
+          const pClamp = this.resolveBuildingCollision(
+            this.playerVehicle.x + nx * push,
+            this.playerVehicle.z + nz * push,
+            VEHICLE_SPECS[this.playerVehicle.type].width * 0.58,
+            true,
+            this.playerVehicle.y
+          );
+          const vClamp = this.resolveBuildingCollision(
+            v.x - nx * push,
+            v.z - nz * push,
+            VEHICLE_SPECS[v.type].width * 0.58,
+            true,
+            v.y
+          );
+          this.playerVehicle.x = pClamp.x;
+          this.playerVehicle.z = pClamp.z;
+          v.x = vClamp.x;
+          v.z = vClamp.z;
           const relSpd = Math.abs(this.playerVehicle.speed - v.speed);
           if (relSpd > 8) {
             this.audio.playCrash(relSpd / 35);
@@ -4574,6 +6654,35 @@ export class ViceGameEngine {
       }
     }
 
+    // AI-vs-AI vehicle separation so traffic & police never clip through each other
+    for (let i = 0; i < this.vehicles.length; i++) {
+      const a = this.vehicles[i];
+      if (a.destroyed || a === this.playerVehicle || isWatercraftType(a.type)) continue;
+      for (let j = i + 1; j < this.vehicles.length; j++) {
+        const b = this.vehicles[j];
+        if (b.destroyed || b === this.playerVehicle || isWatercraftType(b.type)) continue;
+        if (Math.abs(a.y - b.y) > 2.5) continue;
+        const dx = a.x - b.x;
+        const dz = a.z - b.z;
+        const minD = (VEHICLE_SPECS[a.type].width + VEHICLE_SPECS[b.type].width) * 0.56 + 0.85;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < minD * minD && dSq > 0.0001) {
+          const d = Math.sqrt(dSq);
+          const push = (minD - d) * 0.5;
+          const nx = dx / d;
+          const nz = dz / d;
+          const ra = this.resolveBuildingCollision(a.x + nx * push, a.z + nz * push, VEHICLE_SPECS[a.type].width * 0.55, false, a.y);
+          const rb = this.resolveBuildingCollision(b.x - nx * push, b.z - nz * push, VEHICLE_SPECS[b.type].width * 0.55, false, b.y);
+          a.x = ra.x; a.z = ra.z;
+          b.x = rb.x; b.z = rb.z;
+          a.rig.group.position.set(a.x, a.y, a.z);
+          b.rig.group.position.set(b.x, b.y, b.z);
+          a.speed *= 0.82;
+          b.speed *= 0.82;
+        }
+      }
+    }
+
     if (this.cashTruckRespawnTimer > 0) {
       this.cashTruckRespawnTimer -= dt;
       if (this.cashTruckRespawnTimer <= 0) {
@@ -4589,26 +6698,221 @@ export class ViceGameEngine {
       }
     }
 
-    // Update VCPD Tactical Helicopter Air Support at Wanted 4-5 stars!
+    // Update falling dead helicopter gunners / ejected riders
+    for (let i = this.fallingGunners.length - 1; i >= 0; i--) {
+      const fg = this.fallingGunners[i];
+      fg.life -= dt;
+      fg.vy -= 22 * dt;
+      fg.group.position.x += fg.vx * dt;
+      fg.group.position.y += fg.vy * dt;
+      fg.group.position.z += fg.vz * dt;
+      fg.group.rotation.x += fg.rx * dt;
+      fg.group.rotation.z += fg.rz * dt;
+      if (fg.group.position.y <= 0.35 || fg.life <= 0) {
+        if (fg.group.position.y <= 0.35) {
+          this.spawnParticle(fg.group.position.x, 0.5, fg.group.position.z, 0xcbd5e1, 0, 2.2, 0, 0.45, 1.1, 2.2);
+        }
+        this.scene.remove(fg.group);
+        this.fallingGunners.splice(i, 1);
+      }
+    }
+
+    // Update VCPD Tactical Helicopter Air Support at Wanted 4-5 stars (2 armed gunners + fully shootable!)
     if (this.chopper) {
-      const tier = WANTED_TIERS[this.wantedStars];
-      const useAir = this.wantedStars > 0 && tier.useChopper && this.phase === 'playing';
-      this.chopper.group.visible = useAir;
-      if (useAir) {
-        this.chopperAngle += dt * (this.wantedStars >= 5 ? 0.58 : 0.42);
-        const orbitR = this.wantedStars >= 5 ? 16 : 22;
-        const hx = px + Math.cos(this.chopperAngle) * orbitR;
-        const hz = pz + Math.sin(this.chopperAngle) * orbitR;
-        this.chopper.group.position.set(hx, 26 + Math.sin(this.elapsed * 1.4) * 1.2, hz);
-        this.chopper.group.rotation.y = Math.atan2(-(px - hx), -(pz - hz));
-        this.chopper.group.rotation.x = 0.08;
-        this.chopper.mainRotor.rotation.y += dt * 22;
-        this.chopper.tailRotor.rotation.x += dt * 26;
-        const flash = Math.sin(this.elapsed * 12) > 0;
-        this.chopper.redStrobe.color.setHex(flash ? 0xff1133 : 0x330811);
-        this.chopper.blueStrobe.color.setHex(flash ? 0x0a1c38 : 0x22aaff);
-        // Helicopter expands radar sight detection at high Wanted levels!
-        maxPoliceProx = Math.max(maxPoliceProx, 0.5);
+      if (this.chopperRespawnTimer > 0) {
+        this.chopperRespawnTimer = Math.max(0, this.chopperRespawnTimer - dt);
+        this.chopper.group.visible = false;
+        this.chopper.sniperLaser.visible = false;
+        if (this.chopperRespawnTimer === 0) {
+          this.resetChopperState();
+        }
+      } else if (this.chopperCrashing) {
+        this.chopper.group.visible = true;
+        this.chopper.sniperLaser.visible = false;
+        this.chopperCrashTimer -= dt;
+        this.chopper.group.position.y -= 13.5 * dt;
+        this.chopper.group.rotation.y += dt * 9.5;
+        this.chopper.group.rotation.x = THREE.MathUtils.lerp(this.chopper.group.rotation.x, 0.55, dt * 3);
+        this.chopper.group.rotation.z += dt * 2.4;
+        this.chopper.mainRotor.rotation.y += dt * 8;
+        this.chopper.tailRotor.rotation.x += dt * 6;
+        if (Math.random() < 0.85) {
+          const cp = this.chopper.group.position;
+          this.spawnParticle(
+            cp.x + (Math.random() - 0.5) * 2.5,
+            cp.y + (Math.random() - 0.5) * 1.2,
+            cp.z + (Math.random() - 0.5) * 2.5,
+            Math.random() < 0.5 ? 0xff7b24 : 0x26262e,
+            (Math.random() - 0.5) * 3,
+            2 + Math.random() * 2,
+            (Math.random() - 0.5) * 3,
+            0.55,
+            1.45,
+            2.4
+          );
+        }
+        if (this.chopperCrashTimer <= 0 || this.chopper.group.position.y <= 1.2) {
+          const cp = this.chopper.group.position;
+          this.audio.playExplosion();
+          this.cameraShake = Math.max(this.cameraShake, 0.6);
+          this.triggerExplosion(cp.x, cp.z);
+          for (let i = 0; i < 18; i++) {
+            this.spawnParticle(
+              cp.x + (Math.random() - 0.5) * 4.5,
+              Math.max(1.5, cp.y) + (Math.random() - 0.5) * 3,
+              cp.z + (Math.random() - 0.5) * 4.5,
+              i % 2 === 0 ? 0xff9224 : 0x1e1e26,
+              (Math.random() - 0.5) * 14,
+              4 + Math.random() * 9,
+              (Math.random() - 0.5) * 14,
+              0.8,
+              2.5,
+              3.8,
+              i % 2 === 0
+            );
+          }
+          this.chopperCrashing = false;
+          this.chopper.group.visible = false;
+          this.chopper.group.rotation.z = 0;
+          this.chopperRespawnTimer = 16;
+        }
+      } else {
+        const tier = WANTED_TIERS[this.wantedStars];
+        const useAir = this.wantedStars > 0 && tier.useChopper && this.phase === 'playing';
+        this.chopper.group.visible = useAir;
+        if (!useAir) {
+          this.chopper.sniperLaser.visible = false;
+          this.chopper.leftGunner.muzzleFlash.visible = false;
+          this.chopper.rightGunner.muzzleFlash.visible = false;
+        } else {
+          // Orbit lower & closer with alternating broadside sway so BOTH armed gunners are clearly visible!
+          this.chopperAngle += dt * (this.wantedStars >= 5 ? 0.4 : 0.3);
+          const orbitR = this.wantedStars >= 5 ? 19.5 : 23.5;
+          const hx = px + Math.cos(this.chopperAngle) * orbitR;
+          const hz = pz + Math.sin(this.chopperAngle) * orbitR;
+          this.chopper.group.position.set(hx, 16.5 + Math.sin(this.elapsed * 1.4) * 1.0, hz);
+          const toPlayerYaw = Math.atan2(-(px - hx), -(pz - hz));
+          this.chopper.group.rotation.y = toPlayerYaw + Math.sin(this.elapsed * 0.55) * 0.9;
+          this.chopper.group.rotation.x = 0.08;
+          this.chopper.group.rotation.z = Math.sin(this.elapsed * 0.55) * 0.14;
+          this.chopper.mainRotor.rotation.y += dt * 22;
+          this.chopper.tailRotor.rotation.x += dt * 26;
+          this.chopper.group.updateMatrixWorld(true);
+          const flash = Math.sin(this.elapsed * 12) > 0;
+          this.chopper.redStrobe.color.setHex(flash ? 0xff1133 : 0x330811);
+          this.chopper.blueStrobe.color.setHex(flash ? 0x0a1c38 : 0x22aaff);
+
+          // Instant orange-white hit flash on fuselage when hit
+          if (this.chopperHitFlashTimer > 0) {
+            this.chopperHitFlashTimer = Math.max(0, this.chopperHitFlashTimer - dt);
+            this.chopper.hullMat.emissive.setHex(0xff8c2a);
+            this.chopper.hullMat.emissiveIntensity = 1.4;
+          } else {
+            this.chopper.hullMat.emissive.setHex(0x000000);
+            this.chopper.hullMat.emissiveIntensity = 0;
+          }
+
+          // Engine fire mesh grows visibly below 55% HP
+          const hpRatio = this.chopperHp / this.chopperMaxHp;
+          if (hpRatio < 0.55) {
+            this.chopper.engineFire.visible = true;
+            const fScale = (0.75 + (0.55 - hpRatio) * 1.8) * (0.85 + Math.sin(this.elapsed * 28) * 0.22);
+            this.chopper.engineFire.scale.setScalar(fScale);
+          } else {
+            this.chopper.engineFire.visible = false;
+          }
+
+          const py = this.playerVehicle ? this.playerVehicle.y + 1.2 : this.playerY + 1.25;
+          // Left Gunner: Machine Gun rapid tracer bursts
+          if (this.leftGunnerMuzzleTimer > 0) {
+            this.leftGunnerMuzzleTimer -= dt;
+            if (this.leftGunnerMuzzleTimer <= 0) this.chopper.leftGunner.muzzleFlash.visible = false;
+          }
+          if (this.leftGunnerAlive) {
+            this.chopper.leftGunner.group.visible = true;
+            this.chopper.leftGunner.group.lookAt(px, py, pz);
+            this.chopper.leftGunner.group.updateMatrixWorld(true);
+            this.leftGunnerCooldown -= dt;
+            if (this.leftGunnerCooldown <= 0) {
+              if (this.leftGunnerBurstLeft <= 0) {
+                this.leftGunnerBurstLeft = this.wantedStars >= 5 ? 4 : 3;
+              }
+              this.leftGunnerBurstLeft -= 1;
+              this.leftGunnerCooldown = this.leftGunnerBurstLeft > 0 ? 0.16 : 2.35;
+              this.chopper.leftGunner.muzzleAnchor.getWorldPosition(_gunnerMuzzleWorld);
+              _vec3B.set(px + (Math.random() - 0.5) * 2.4, py + (Math.random() - 0.5) * 1.1, pz + (Math.random() - 0.5) * 2.4);
+              this.spawnTracer(_gunnerMuzzleWorld, _vec3B, 0xffd24a);
+              this.chopper.leftGunner.muzzleFlash.visible = true;
+              this.leftGunnerMuzzleTimer = 0.06;
+              this.audio.playGunshot('smg');
+              if (Math.random() < (this.playerVehicle ? 0.24 : 0.34)) {
+                this.applyPlayerDamage(4);
+              }
+            }
+          }
+
+          // Right Gunner: Tactical Sniper with vivid red laser sight telegraph!
+          if (this.rightGunnerMuzzleTimer > 0) {
+            this.rightGunnerMuzzleTimer -= dt;
+            if (this.rightGunnerMuzzleTimer <= 0) this.chopper.rightGunner.muzzleFlash.visible = false;
+          }
+          if (this.rightGunnerAlive) {
+            this.chopper.rightGunner.group.visible = true;
+            this.chopper.rightGunner.group.lookAt(px, py, pz);
+            this.chopper.rightGunner.group.updateMatrixWorld(true);
+            if (this.rightGunnerAimTimer > 0) {
+              this.rightGunnerAimTimer -= dt;
+              this.chopper.rightGunner.muzzleAnchor.getWorldPosition(_gunnerMuzzleWorld);
+              _vec3B.set(px, py, pz);
+              const distLaser = _gunnerMuzzleWorld.distanceTo(_vec3B);
+              this.chopper.sniperLaser.visible = true;
+              this.chopper.sniperLaser.position.copy(_gunnerMuzzleWorld);
+              this.chopper.sniperLaser.lookAt(_vec3B);
+              const urgent = this.rightGunnerAimTimer < 0.35;
+              const pulse = urgent ? 1.55 + Math.sin(this.elapsed * 40) * 0.65 : 1.0;
+              this.chopper.sniperLaser.scale.set(pulse, pulse, distLaser);
+              this.chopper.sniperLaserMat.opacity = urgent ? 0.94 : 0.62;
+              if (this.rightGunnerAimTimer <= 0) {
+                this.chopper.sniperLaser.visible = false;
+                this.spawnTracer(_gunnerMuzzleWorld, _vec3B, 0xff2d55);
+                this.chopper.rightGunner.muzzleFlash.visible = true;
+                this.rightGunnerMuzzleTimer = 0.09;
+                this.audio.playGunshot('rifle');
+                this.rightGunnerCooldown = this.wantedStars >= 5 ? 3.5 : 4.6;
+                const playerFast = this.rollTimer > 0 || (this.playerVehicle && Math.abs(this.playerVehicle.speed) > 16);
+                if (!playerFast && Math.random() < 0.62) {
+                  this.applyPlayerDamage(14);
+                  this.cameraShake = Math.max(this.cameraShake, 0.25);
+                }
+              }
+            } else {
+              this.chopper.sniperLaser.visible = false;
+              this.rightGunnerCooldown -= dt;
+              if (this.rightGunnerCooldown <= 0) {
+                this.rightGunnerAimTimer = 1.15;
+              }
+            }
+          } else {
+            this.chopper.sniperLaser.visible = false;
+          }
+
+          // Trailing dark smoke & embers when helicopter is damaged (< 55% HP)
+          if (hpRatio < 0.55 && Math.random() < 0.65) {
+            this.spawnParticle(
+              hx + (Math.random() - 0.5) * 1.6,
+              this.chopper.group.position.y + 0.6,
+              hz + (Math.random() - 0.5) * 1.6,
+              hpRatio < 0.3 && Math.random() < 0.45 ? 0xff7b24 : 0x2e2e36,
+              (Math.random() - 0.5) * 1.2,
+              2.2,
+              (Math.random() - 0.5) * 1.2,
+              0.68,
+              1.35,
+              2.3
+            );
+          }
+          maxPoliceProx = Math.max(maxPoliceProx, 0.5);
+        }
       }
     }
 
@@ -4731,11 +7035,40 @@ export class ViceGameEngine {
         continue;
       }
 
-      if (this.playerVehicle && playerSpd > 8 && Math.hypot(p.x - px, p.z - pz) < 2.4) {
-        this.eliminatePed(p);
-        this.audio.playCrash(0.4);
-        this.cameraShake = Math.max(this.cameraShake, 0.16);
-        continue;
+      if (this.playerVehicle && Math.abs(this.playerVehicle.y - (p.baseY ?? 0.12)) < 2.5) {
+        const dpx = p.x - px;
+        const dpz = p.z - pz;
+        const pedDist = Math.hypot(dpx, dpz);
+        if (playerSpd > 8 && pedDist < 2.4) {
+          this.eliminatePed(p);
+          this.audio.playCrash(0.4);
+          this.cameraShake = Math.max(this.cameraShake, 0.16);
+          continue;
+        } else if (pedDist < 1.9 && pedDist > 0.01) {
+          const push = (1.9 - pedDist) * 0.85;
+          const nudged = this.resolveBuildingCollision(
+            p.x + (dpx / pedDist) * push,
+            p.z + (dpz / pedDist) * push,
+            0.45
+          );
+          p.x = nudged.x;
+          p.z = nudged.z;
+        }
+      } else if (!this.playerVehicle) {
+        // Gentle shoulder separation so on-foot player doesn't walk straight through NPCs
+        const dpx = p.x - px;
+        const dpz = p.z - pz;
+        const pedDist = Math.hypot(dpx, dpz);
+        if (pedDist < 0.82 && pedDist > 0.01) {
+          const push = (0.82 - pedDist) * 0.5;
+          const nudged = this.resolveBuildingCollision(
+            p.x + (dpx / pedDist) * push,
+            p.z + (dpz / pedDist) * push,
+            0.45
+          );
+          p.x = nudged.x;
+          p.z = nudged.z;
+        }
       }
 
       // Lightweight distance LOD: skip limb animation & pose work for faraway ambient citizens (> 72m)
@@ -5269,6 +7602,7 @@ export class ViceGameEngine {
   }
 
   private updatePartnerAI(dt: number): void {
+    if (this.vehicleAnim?.mode === 'exit') return;
     if (this.playerVehicle) {
       this.partnerX = this.playerVehicle.x;
       this.partnerZ = this.playerVehicle.z;
@@ -5282,17 +7616,22 @@ export class ViceGameEngine {
     const dist = Math.hypot(dx, dz);
 
     if (dist > 28) {
-      this.partnerX = followX;
-      this.partnerZ = followZ;
+      const safe = this.resolveBuildingCollision(followX, followZ, 0.5);
+      this.partnerX = safe.x;
+      this.partnerZ = safe.z;
     } else if (dist > 0.9) {
       const spd = dist > 7 ? 12.2 : 6.4;
       const next = this.resolveBuildingCollision(
         this.partnerX + (dx / dist) * spd * dt,
         this.partnerZ + (dz / dist) * spd * dt,
-        0.5
+        0.5,
+        true,
+        this.playerY
       );
-      this.partnerX = next.x;
-      this.partnerZ = next.z;
+      const vsVeh = this.resolveActorVsVehicles(next.x, next.z, this.playerY, 0.5);
+      const finalPos = this.resolveBuildingCollision(vsVeh.x, vsVeh.z, 0.5, true, this.playerY);
+      this.partnerX = finalPos.x;
+      this.partnerZ = finalPos.z;
       this.partnerHeading = Math.atan2(-dx, -dz);
       this.partnerWalkPhase += dt * (dist > 7 ? 11 : 7.5);
       const swing = Math.sin(this.partnerWalkPhase) * 0.45;
@@ -5311,6 +7650,16 @@ export class ViceGameEngine {
         10,
         dt
       );
+    }
+
+    // Even while standing still next to the player, vehicles cannot clip through partner
+    if (dist <= 0.9) {
+      const vsVeh = this.resolveActorVsVehicles(this.partnerX, this.partnerZ, this.playerY, 0.5);
+      if (vsVeh.x !== this.partnerX || vsVeh.z !== this.partnerZ) {
+        const safe = this.resolveBuildingCollision(vsVeh.x, vsVeh.z, 0.5);
+        this.partnerX = safe.x;
+        this.partnerZ = safe.z;
+      }
     }
 
     // Companion covering fire at nearby enemies
@@ -5609,6 +7958,63 @@ export class ViceGameEngine {
         this.tracers.splice(i, 1);
       }
     }
+
+    // Staggered chain explosions queue (smooth frame pacing!)
+    for (let i = this.pendingExplosions.length - 1; i >= 0; i--) {
+      const pe = this.pendingExplosions[i];
+      pe.delay -= dt;
+      if (pe.delay <= 0) {
+        this.pendingExplosions.splice(i, 1);
+        this.triggerExplosion(pe.x, pe.z);
+      }
+    }
+
+    // Dynamic explosion / lightning flash light fade
+    if (this.flashLightTimer > 0) {
+      this.flashLightTimer -= dt;
+      if (this.flashLightTimer <= 0) {
+        this.flashLight.visible = false;
+      } else {
+        this.flashLight.intensity *= Math.pow(0.08, dt);
+      }
+    }
+
+    // Bouncing spinning metallic debris chunks
+    for (let i = this.debrisList.length - 1; i >= 0; i--) {
+      const db = this.debrisList[i];
+      db.life -= dt;
+      if (db.life <= 0) {
+        this.scene.remove(db.mesh);
+        this.debrisList.splice(i, 1);
+        continue;
+      }
+      db.vy -= 21 * dt;
+      db.mesh.position.x += db.vx * dt;
+      db.mesh.position.y += db.vy * dt;
+      db.mesh.position.z += db.vz * dt;
+      if (db.mesh.position.y < 0.14) {
+        db.mesh.position.y = 0.14;
+        db.vy = -db.vy * 0.36;
+        db.vx *= 0.65;
+        db.vz *= 0.65;
+        db.rx *= 0.6;
+        db.ry *= 0.6;
+        db.rz *= 0.6;
+      }
+      db.mesh.rotation.x += db.rx * dt;
+      db.mesh.rotation.y += db.ry * dt;
+      db.mesh.rotation.z += db.rz * dt;
+    }
+
+    // Fade & recycle scorch decals
+    for (let i = this.scorchMarks.length - 1; i >= 0; i--) {
+      const sm = this.scorchMarks[i];
+      sm.life -= dt;
+      if (sm.life <= 0) {
+        this.scene.remove(sm.mesh);
+        this.scorchMarks.splice(i, 1);
+      }
+    }
   }
 
   private updateCamera(dt: number, nitroActive: boolean): void {
@@ -5628,11 +8034,11 @@ export class ViceGameEngine {
     const py = inCar ? this.playerVehicle!.y : this.playerY;
     const pz = inCar ? this.playerVehicle!.z : this.playerZ;
 
-    if (inCar && this.cameraMode === 'hood') {
+    if (inCar && this.cameraMode === 'hood' && !this.vehicleAnim) {
       const v = this.playerVehicle!;
       const fwdX = -Math.sin(v.heading);
       const fwdZ = -Math.cos(v.heading);
-      this.camera.position.set(px + fwdX * 0.4, py + (v.type === 'bike' ? 1.55 : 1.75), pz + fwdZ * 0.4);
+      this.camera.position.set(px + fwdX * 0.4, py + (isTwoWheelerType(v.type) ? 1.55 : v.type === 'yacht' ? 4.2 : v.type === 'ambulance' || v.type === 'suv' ? 2.15 : 1.75), pz + fwdZ * 0.4);
       _lookAtPos.set(px + fwdX * 26, py + 1.35, pz + fwdZ * 26);
       this.camera.lookAt(_lookAtPos);
     } else {
@@ -5649,37 +8055,78 @@ export class ViceGameEngine {
         }
       }
 
-      // Smooth GTA 5 spherical 360° camera look (negative pitch looks straight UP into sky!)
-      const yawDamp = this.pointerLocked ? 30 : 24;
-      this.cameraYaw = THREE.MathUtils.damp(this.cameraYaw, this.targetCameraYaw, yawDamp, dt);
-      this.cameraPitch = THREE.MathUtils.damp(this.cameraPitch, this.targetCameraPitch, yawDamp, dt);
-
-      const aimHeightOffset = inCar ? 1.5 : this.isCrouching ? 1.12 : aimingFoot ? 1.66 : 1.58;
-      if (!this.camPivotInit) {
-        this.camPivotX = px;
-        this.camPivotY = py + aimHeightOffset;
-        this.camPivotZ = pz;
-        this.camPivotInit = true;
-      } else {
-        const pivotSpeed = inCar ? 14 : aimingFoot ? 22 : 16;
-        this.camPivotX = THREE.MathUtils.damp(this.camPivotX, px, pivotSpeed, dt);
-        this.camPivotY = THREE.MathUtils.damp(this.camPivotY, py + aimHeightOffset, pivotSpeed, dt);
-        this.camPivotZ = THREE.MathUtils.damp(this.camPivotZ, pz, pivotSpeed, dt);
+      // Cinematic GTA 6 doorway camera orbit while opening door, carjacking, entering & exiting!
+      const anim = this.vehicleAnim;
+      let targetPivotX = px;
+      let targetPivotY = py + (inCar ? 1.5 : this.isCrouching ? 1.12 : aimingFoot ? 1.66 : 1.58);
+      let targetPivotZ = pz;
+      let animTargetDist: number | null = null;
+      if (anim) {
+        const av = anim.vehicle;
+        const outX = -Math.cos(av.heading);
+        const outZ = Math.sin(av.heading);
+        // Frame the left driver doorway, hollow interior, player, AND falling driver in one clean 3/4 side shot!
+        targetPivotX = av.x + outX * 1.05;
+        targetPivotY = av.y + (anim.isBoat ? 1.65 : 1.18);
+        targetPivotZ = av.z + outZ * 1.05;
+        const desiredYaw = normalizeAngle(av.heading - Math.PI * 0.34);
+        const yawDiff = normalizeAngle(desiredYaw - this.targetCameraYaw);
+        this.targetCameraYaw = normalizeAngle(this.targetCameraYaw + yawDiff * Math.min(1, dt * 6.5));
+        this.targetCameraPitch = THREE.MathUtils.damp(this.targetCameraPitch, 0.24, 6, dt);
+        animTargetDist = anim.hasDoors
+          ? anim.phase === 'pulling_driver'
+            ? 6.1
+            : anim.phase === 'opening_door'
+              ? 5.6
+              : anim.phase === 'entering' || anim.phase === 'closing_door'
+                ? 5.7
+                : anim.phase === 'approaching'
+                  ? 6.3
+                  : 5.9
+          : 6.4;
       }
 
-      const targetDist = inBoat
-        ? this.cameraMode === 'far' ? 18.2 : 13.0
-        : inCar
-        ? this.cameraMode === 'far' ? 14.5 : 10.2
-        : activeInteriorCeiling > 0
-        ? (aimingFoot ? 2.6 : 3.6)
-        : aimingFoot
-        ? 3.1
-        : this.isSwimming
-        ? 7.8
-        : 6.2;
+      // Smooth GTA 5 spherical 360° camera look (negative pitch looks straight UP into sky!)
+      const yawDamp = anim ? 10 : this.pointerLocked ? 30 : 24;
+      const yawStep = normalizeAngle(this.targetCameraYaw - this.cameraYaw);
+      this.cameraYaw = normalizeAngle(this.cameraYaw + yawStep * (1 - Math.exp(-yawDamp * dt)));
+      this.cameraPitch = THREE.MathUtils.damp(this.cameraPitch, this.targetCameraPitch, yawDamp, dt);
+
+      if (!this.camPivotInit) {
+        this.camPivotX = targetPivotX;
+        this.camPivotY = targetPivotY;
+        this.camPivotZ = targetPivotZ;
+        this.camPivotInit = true;
+      } else {
+        const pivotSpeed = anim ? 9 : inCar ? 14 : aimingFoot ? 22 : 16;
+        this.camPivotX = THREE.MathUtils.damp(this.camPivotX, targetPivotX, pivotSpeed, dt);
+        this.camPivotY = THREE.MathUtils.damp(this.camPivotY, targetPivotY, pivotSpeed, dt);
+        this.camPivotZ = THREE.MathUtils.damp(this.camPivotZ, targetPivotZ, pivotSpeed, dt);
+      }
+
+      const curVehType = this.playerVehicle?.type;
+      const targetDist =
+        animTargetDist !== null
+          ? animTargetDist
+          : curVehType === 'yacht'
+            ? this.cameraMode === 'far' ? 25.5 : 19.2
+            : curVehType === 'bus'
+              ? this.cameraMode === 'far' ? 18.0 : 13.8
+              : curVehType === 'fishing_boat' || curVehType === 'ambulance'
+                ? this.cameraMode === 'far' ? 16.5 : 12.2
+                : inBoat
+                  ? this.cameraMode === 'far' ? 18.2 : 13.0
+                  : inCar
+                    ? this.cameraMode === 'far' ? 14.5 : 10.2
+                    : activeInteriorCeiling > 0
+                      ? aimingFoot ? 2.6 : 3.6
+                      : aimingFoot
+                        ? 3.1
+                        : this.isSwimming
+                          ? 7.8
+                          : 6.2;
       const targetShoulder = aimingFoot ? 0.92 : 0;
-      this.camDist = THREE.MathUtils.damp(this.camDist, targetDist, aimingFoot ? 12 : 8, dt);
+      this.camDist = THREE.MathUtils.damp(this.camDist, targetDist, anim ? 7.5 : aimingFoot ? 12 : 8, dt);
       this.camShoulderOffset = THREE.MathUtils.damp(this.camShoulderOffset, targetShoulder, 12, dt);
 
       const sinYaw = Math.sin(this.cameraYaw);
@@ -5710,11 +8157,11 @@ export class ViceGameEngine {
       }
 
       _camTargetPos.set(camX, camY, camZ);
-      if (!inBoat && activeInteriorCeiling === 0 && this.isInsideBuilding(_camTargetPos.x, _camTargetPos.z, 0.45)) {
+      if (!inBoat && activeInteriorCeiling === 0 && this.isInsideBuilding(_camTargetPos.x, _camTargetPos.z, 0.45, true)) {
         for (let step = 0.8; step >= 0.25; step -= 0.16) {
           const tx = this.camPivotX + sinYaw * cosP * this.camDist * step + rightX * this.camShoulderOffset;
           const tz = this.camPivotZ + cosYaw * cosP * this.camDist * step + rightZ * this.camShoulderOffset;
-          if (!this.isInsideBuilding(tx, tz, 0.45)) {
+          if (!this.isInsideBuilding(tx, tz, 0.45, true)) {
             _camTargetPos.x = tx;
             _camTargetPos.z = tz;
             _camTargetPos.y = Math.max(minCamGroundY, this.camPivotY + sinP * this.camDist * step);
@@ -5748,15 +8195,22 @@ export class ViceGameEngine {
     const spd = inCar ? Math.abs(this.playerVehicle!.speed) : 0;
     const focusZoom = this.focusActive ? -6 : 0;
     const aimZoom = !inCar && this.isAiming ? -16 : 0;
+    this.explosionFovKick = THREE.MathUtils.damp(this.explosionFovKick, 0, 7.5, dt);
     const targetFov =
-      (inCar ? baseFov + THREE.MathUtils.clamp(spd * 0.28, 0, 14) + (nitroActive ? 9 : 0) : baseFov - 2) +
+      (inCar ? baseFov + THREE.MathUtils.clamp(spd * 0.34, 0, 16) + (nitroActive ? 10 : this.slipstreaming ? 4 : 0) : baseFov - 2) +
       focusZoom +
-      aimZoom;
+      aimZoom +
+      this.explosionFovKick;
     const nextFov = THREE.MathUtils.damp(this.camera.fov, targetFov, 7, dt);
     if (Math.abs(nextFov - this.camera.fov) > 0.02) {
       this.camera.fov = nextFov;
       this.camera.updateProjectionMatrix();
     }
+
+    // Subtle GTA 6 high-speed cornering roll/bank for tactile driving immersion
+    const targetRoll = inCar ? -this.playerVehicle!.steerAngle * THREE.MathUtils.clamp(spd / 45, 0, 1) * 0.055 : 0;
+    this.camRoll = THREE.MathUtils.damp(this.camRoll, targetRoll, 9, dt);
+    if (Math.abs(this.camRoll) > 0.0005) this.camera.rotation.z += this.camRoll;
 
     // Texel-snapped sun shadow frustum follows player with zero shimmer!
     const shadowSpan = 144;
@@ -5831,14 +8285,17 @@ export class ViceGameEngine {
         this.focus = Math.min(100, this.focus + realDt * 12);
       }
     }
+    const hitstopScale = this.hitstopTimer > 0 ? 0.14 : 1.0;
+    if (this.hitstopTimer > 0) this.hitstopTimer = Math.max(0, this.hitstopTimer - realDt);
+    this.damageFlash = THREE.MathUtils.damp(this.damageFlash, 0, 4.5, realDt);
     const timeScale =
-      this.phase === 'playing'
+      (this.phase === 'playing'
         ? this.weaponWheelOpen
           ? 0.25
           : this.focusActive
             ? 0.45
             : 1.0
-        : 1.0;
+        : 1.0) * hitstopScale;
     const dt = realDt * timeScale;
     this.elapsed += dt;
 
@@ -5854,8 +8311,18 @@ export class ViceGameEngine {
       this.muzzleTimer = Math.max(0, this.muzzleTimer - realDt);
       this.hitmarkerTimer = Math.max(0, this.hitmarkerTimer - realDt);
       this.headshotTimer = Math.max(0, this.headshotTimer - realDt);
+      this.killConfirmTimer = Math.max(0, this.killConfirmTimer - realDt);
       this.recoilKickArm = THREE.MathUtils.damp(this.recoilKickArm, 0, 14, realDt);
       this.reticleBloom = THREE.MathUtils.damp(this.reticleBloom, 0, 5.5, realDt);
+      // Smooth Rockstar GTA 5 PC recoil recovery when not firing
+      if (this.fireCooldown <= 0.02 && (this.recoilReturnPitch > 0.0005 || Math.abs(this.recoilReturnYaw) > 0.0005)) {
+        const recP = this.recoilReturnPitch * Math.min(1, realDt * 9);
+        const recY = this.recoilReturnYaw * Math.min(1, realDt * 9);
+        this.targetCameraPitch = THREE.MathUtils.clamp(this.targetCameraPitch + recP, this.playerVehicle ? -0.58 : -1.15, 1.12);
+        this.targetCameraYaw -= recY;
+        this.recoilReturnPitch -= recP;
+        this.recoilReturnYaw -= recY;
+      }
       this.punchTimer = Math.max(0, this.punchTimer - realDt);
       this.npcInteractCooldown = Math.max(0, this.npcInteractCooldown - realDt);
 
@@ -5879,23 +8346,23 @@ export class ViceGameEngine {
         }
       }
 
-      if (this.isAiming && !this.playerVehicle) {
-        this.validateAndTrackLockTarget(realDt);
-      } else if (this.lockedTarget) {
-        this.lockedTarget = null;
-      }
+      // Always update exact center-ray hover detection so dot snaps red/white smoothly!
+      this.validateAndTrackLockTarget(realDt);
 
       if (!this.weaponWheelOpen && (this.pointerDown || this.keys.has('KeyJ') || this.touchInput.fire)) {
         this.fireWeapon();
       }
 
-      if (this.playerVehicle) {
+      if (this.vehicleAnim) {
+        this.updateVehicleAnim(dt);
+      } else if (this.playerVehicle) {
         const res = this.updatePlayerVehicle(dt);
         isDrifting = res.isDrifting;
         nitroActive = res.nitroActive;
       } else {
         this.updatePlayerOnFoot(dt);
       }
+      this.updateEjectedDrivers(dt);
 
       const closestNpc = this.npcInteractCooldown <= 0 ? this.findClosestSocialNpc() : null;
       this.nearbyNpcPrompt = closestNpc
@@ -5929,6 +8396,7 @@ export class ViceGameEngine {
 
     this.updateEffects(dt);
     this.updateCamera(realDt, nitroActive);
+    this.updateAtmosphere(realDt);
 
     const spdNorm = this.playerVehicle
       ? Math.abs(this.playerVehicle.speed) / VEHICLE_SPECS[this.playerVehicle.type].maxSpeed
@@ -5941,8 +8409,9 @@ export class ViceGameEngine {
       policeProx,
       dt,
       this.phase !== 'playing',
-      this.playerVehicle?.type === 'bike',
-      this.focusActive || this.weaponWheelOpen
+      this.playerVehicle ? isTwoWheelerType(this.playerVehicle.type) : false,
+      this.focusActive || this.weaponWheelOpen,
+      this.playerVehicle?.type === 'airboat'
     );
 
     if (this.toast) {
@@ -5962,7 +8431,7 @@ export class ViceGameEngine {
     }
 
     this.hudTimer += realDt;
-    const hudInterval = this.lockedTarget ? 0.07 : 0.15;
+    const hudInterval = this.isAiming || this.crosshairTarget !== 'none' ? 0.05 : 0.14;
     if (this.hudTimer >= hudInterval) {
       this.hudTimer = 0;
       this.emitHud();
@@ -6113,43 +8582,7 @@ export class ViceGameEngine {
       };
     }
 
-    let lockedTargetHud: LockedTargetHud | null = null;
-    if (this.phase === 'playing' && !this.playerVehicle && this.lockedTarget && this.lockedTarget.ref.alive) {
-      const ref = this.lockedTarget.ref;
-      const ty = this.lockedTarget.kind === 'ped' ? 1.25 : 0.7;
-      this.camera.updateMatrixWorld();
-      _vec3.set(ref.x, ty, ref.z).project(this.camera);
-      if (_vec3.z >= -1 && _vec3.z <= 1) {
-        const w = this.container.clientWidth || window.innerWidth;
-        const h = this.container.clientHeight || window.innerHeight;
-        const sx = (_vec3.x * 0.5 + 0.5) * w;
-        const sy = (-_vec3.y * 0.5 + 0.5) * h;
-        const dist = Math.round(Math.hypot(ref.x - this.playerX, ref.z - this.playerZ));
-        if (sx >= -40 && sx <= w + 40 && sy >= -40 && sy <= h + 40) {
-          if (this.lockedTarget.kind === 'ped') {
-            const p = ref as PedEntity;
-            const maxHp = p.isSwat ? 95 : p.isCop ? 58 : p.isEnemy ? 65 : p.personality === 'gym' ? 60 : p.personality === 'thief' ? 45 : 40;
-            lockedTargetHud = {
-              x: sx,
-              y: sy,
-              isEnemy: p.isEnemy || p.isCop || p.personality === 'thief',
-              hpRatio: THREE.MathUtils.clamp(p.hp / maxHp, 0, 1),
-              dist,
-              label: p.isSwat ? 'Cảnh Sát Cơ Động' : p.isCop ? 'CSGT TP.HCM' : p.isEnemy ? 'Mục tiêu' : PED_PERSONALITY_LABELS[p.personality],
-            };
-          } else {
-            lockedTargetHud = {
-              x: sx,
-              y: sy,
-              isEnemy: true,
-              hpRatio: 1,
-              dist,
-              label: 'Thùng nổ',
-            };
-          }
-        }
-      }
-    }
+    const lockedTargetHud: LockedTargetHud | null = null;
 
     const nearStore = this.getNearbyStore();
     const nearbyStoreHud: NearbyStoreHud | null = nearStore
@@ -6175,6 +8608,7 @@ export class ViceGameEngine {
     this.onHudUpdate({
       phase: this.phase,
       timeOfDay: this.timeOfDay,
+      weather: this.weather,
       character: this.character,
       cameraMode: this.cameraMode,
       health: Math.round(this.health),
@@ -6203,6 +8637,7 @@ export class ViceGameEngine {
       isDrifting: this.playerVehicle
         ? (this.keys.has('Space') || this.touchInput.brake) && Math.abs(this.playerVehicle.speed) > 9
         : false,
+      slipstreaming: this.slipstreaming,
       airborneTime: this.playerVehicle ? this.playerVehicle.airTime : 0,
       comboPoints: Math.round(this.comboPoints),
       comboMultiplier: this.comboMultiplier,
@@ -6227,6 +8662,19 @@ export class ViceGameEngine {
       pointerLocked: this.pointerLocked,
       hitmarkerActive: this.hitmarkerTimer > 0,
       headshotActive: this.headshotTimer > 0,
+      killConfirmActive: this.killConfirmTimer > 0,
+      damageFlash: Number(this.damageFlash.toFixed(2)),
+      crosshairTarget: this.crosshairTarget,
+      chopperHud:
+        this.chopper && this.chopper.group.visible && !this.chopperCrashing && this.chopperRespawnTimer <= 0
+          ? {
+              hp: Math.max(0, Math.round(this.chopperHp)),
+              maxHp: this.chopperMaxHp,
+              leftGunnerAlive: this.leftGunnerAlive,
+              rightGunnerAlive: this.rightGunnerAlive,
+              sniperLocking: this.rightGunnerAlive && this.rightGunnerAimTimer > 0,
+            }
+          : null,
       reticleBloom: Number(this.reticleBloom.toFixed(2)),
       lockedTarget: lockedTargetHud,
       cashTruckDist,
@@ -6269,6 +8717,10 @@ export class ViceGameEngine {
     canvas.removeEventListener('webglcontextlost', this.handleContextLost);
     if (document.pointerLockElement === canvas) document.exitPointerLock?.();
     this.sharedSkidMat.dispose();
+    this.sharedScorchGeo.dispose();
+    this.sharedScorchMat.dispose();
+    this.sharedDebrisGeo.dispose();
+    this.sharedDebrisMat.dispose();
     for (const m of this.particlePool) {
       (m.material as THREE.Material).dispose();
     }
@@ -6278,6 +8730,12 @@ export class ViceGameEngine {
       (ln.material as THREE.Material).dispose();
     }
     this.tracerPool.length = 0;
+    this.rainLines.geometry.dispose();
+    (this.rainLines.material as THREE.Material).dispose();
+    this.dustMotes.geometry.dispose();
+    (this.dustMotes.material as THREE.Material).dispose();
+    (this.sunHalo.material as THREE.SpriteMaterial).map?.dispose();
+    this.sunHalo.material.dispose();
     this.currentEnvRT?.dispose();
     this.pmremGenerator.dispose();
     this.composer?.dispose();

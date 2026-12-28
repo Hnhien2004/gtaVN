@@ -2,21 +2,82 @@ export type GamePhase = 'title' | 'playing' | 'paused' | 'wasted' | 'busted';
 
 export type TimeOfDay = 'sunset' | 'day' | 'night';
 
+export type WeatherMode = 'clear' | 'rain';
+
 export type VehicleType =
   | 'supercar'
+  | 'suv'
+  | 'jdm'
+  | 'taxi'
+  | 'ambulance'
   | 'convertible'
   | 'muscle'
   | 'truck'
   | 'police'
-  | 'bike'
   | 'bus'
+  | 'bike'
+  | 'scooter'
+  | 'sportbike'
   | 'speedboat'
   | 'jetski'
-  | 'patrol_boat';
+  | 'patrol_boat'
+  | 'airboat'
+  | 'fishing_boat'
+  | 'yacht';
 
 export function isWatercraftType(t: VehicleType): boolean {
-  return t === 'speedboat' || t === 'jetski' || t === 'patrol_boat';
+  return (
+    t === 'speedboat' ||
+    t === 'jetski' ||
+    t === 'patrol_boat' ||
+    t === 'airboat' ||
+    t === 'fishing_boat' ||
+    t === 'yacht'
+  );
 }
+
+export function isTwoWheelerType(t: VehicleType): boolean {
+  return t === 'bike' || t === 'scooter' || t === 'sportbike';
+}
+
+export function hasCarDoors(t: VehicleType): boolean {
+  return !isWatercraftType(t) && !isTwoWheelerType(t);
+}
+
+export interface VehicleCategory {
+  id: 'cars' | 'bikes' | 'boats';
+  label: string;
+  types: VehicleType[];
+}
+
+export const VEHICLE_CATEGORIES: VehicleCategory[] = [
+  {
+    id: 'cars',
+    label: 'Xe Hơi & Đặc Chủng',
+    types: [
+      'supercar',
+      'suv',
+      'jdm',
+      'taxi',
+      'ambulance',
+      'convertible',
+      'muscle',
+      'truck',
+      'police',
+      'bus',
+    ],
+  },
+  {
+    id: 'bikes',
+    label: 'Xe Máy & Mô Tô',
+    types: ['scooter', 'bike', 'sportbike'],
+  },
+  {
+    id: 'boats',
+    label: 'Tàu Thuyền Sông Sài Gòn',
+    types: ['yacht', 'airboat', 'fishing_boat', 'speedboat', 'jetski', 'patrol_boat'],
+  },
+];
 
 export type RadioStationId = 'off' | 'synthwave' | 'lofi' | 'latin';
 
@@ -224,6 +285,132 @@ export const VEHICLE_SPECS: Record<VehicleType, VehicleSpec> = {
     height: 2.4,
     defaultColor: 0x162038,
     secondaryColor: 0xeef3fa,
+  },
+  suv: {
+    type: 'suv',
+    name: 'Baller SG SUV',
+    maxSpeed: 47,
+    accel: 26,
+    brake: 35,
+    turnRate: 2.15,
+    driftGrip: 0.88,
+    width: 2.38,
+    length: 5.35,
+    height: 1.98,
+    defaultColor: 0x181c26,
+    secondaryColor: 0x3b4254,
+  },
+  jdm: {
+    type: 'jdm',
+    name: 'Elegy Drift R',
+    maxSpeed: 55,
+    accel: 34,
+    brake: 42,
+    turnRate: 2.65,
+    driftGrip: 0.8,
+    width: 2.12,
+    length: 4.82,
+    height: 1.32,
+    defaultColor: 0x1e60e8,
+    secondaryColor: 0x141720,
+  },
+  taxi: {
+    type: 'taxi',
+    name: 'Vina Taxi',
+    maxSpeed: 44,
+    accel: 24,
+    brake: 34,
+    turnRate: 2.35,
+    driftGrip: 0.89,
+    width: 2.08,
+    length: 4.78,
+    height: 1.48,
+    defaultColor: 0xf4b91a,
+    secondaryColor: 0x181c24,
+  },
+  ambulance: {
+    type: 'ambulance',
+    name: 'Cấp Cứu 115',
+    maxSpeed: 43,
+    accel: 22,
+    brake: 32,
+    turnRate: 1.92,
+    driftGrip: 0.9,
+    width: 2.42,
+    length: 6.2,
+    height: 2.62,
+    defaultColor: 0xf6f8fb,
+    secondaryColor: 0xd92638,
+  },
+  scooter: {
+    type: 'scooter',
+    name: 'SH-150 Sài Gòn',
+    maxSpeed: 44,
+    accel: 32,
+    brake: 38,
+    turnRate: 3.35,
+    driftGrip: 0.94,
+    width: 0.86,
+    length: 2.18,
+    height: 1.18,
+    defaultColor: 0xf2f4f8,
+    secondaryColor: 0x4b2f21,
+  },
+  sportbike: {
+    type: 'sportbike',
+    name: 'Bati RR 1000',
+    maxSpeed: 66,
+    accel: 42,
+    brake: 48,
+    turnRate: 3.25,
+    driftGrip: 0.9,
+    width: 0.98,
+    length: 2.46,
+    height: 1.16,
+    defaultColor: 0xdc1e3a,
+    secondaryColor: 0x151822,
+  },
+  airboat: {
+    type: 'airboat',
+    name: 'Airboat Nam Bộ',
+    maxSpeed: 52,
+    accel: 31,
+    brake: 21,
+    turnRate: 2.15,
+    driftGrip: 0.78,
+    width: 2.85,
+    length: 6.6,
+    height: 2.55,
+    defaultColor: 0x4b6344,
+    secondaryColor: 0x1f252e,
+  },
+  fishing_boat: {
+    type: 'fishing_boat',
+    name: 'Ghe Cào Sài Gòn',
+    maxSpeed: 30,
+    accel: 14,
+    brake: 16,
+    turnRate: 1.38,
+    driftGrip: 0.88,
+    width: 3.1,
+    length: 9.2,
+    height: 3.4,
+    defaultColor: 0x265fa8,
+    secondaryColor: 0x8f5932,
+  },
+  yacht: {
+    type: 'yacht',
+    name: 'Oasis Yacht 88',
+    maxSpeed: 36,
+    accel: 16,
+    brake: 15,
+    turnRate: 1.18,
+    driftGrip: 0.86,
+    width: 4.35,
+    length: 14.2,
+    height: 4.8,
+    defaultColor: 0xf7f9fc,
+    secondaryColor: 0x18253a,
   },
 };
 
@@ -461,6 +648,7 @@ export interface LockedTargetHud {
 export interface HudSnapshot {
   phase: GamePhase;
   timeOfDay: TimeOfDay;
+  weather?: WeatherMode;
   character: CharacterId;
   cameraMode: CameraMode;
   health: number;
@@ -483,6 +671,7 @@ export interface HudSnapshot {
   speedKmh: number;
   nitro: number;
   isDrifting: boolean;
+  slipstreaming?: boolean;
   airborneTime: number;
   comboPoints: number;
   comboMultiplier: number;
@@ -507,6 +696,16 @@ export interface HudSnapshot {
   pointerLocked: boolean;
   hitmarkerActive: boolean;
   headshotActive?: boolean;
+  killConfirmActive?: boolean;
+  damageFlash?: number;
+  crosshairTarget?: 'none' | 'enemy' | 'vehicle' | 'chopper' | 'object';
+  chopperHud?: {
+    hp: number;
+    maxHp: number;
+    leftGunnerAlive: boolean;
+    rightGunnerAlive: boolean;
+    sniperLocking: boolean;
+  } | null;
   reticleBloom?: number;
   lockedTarget: LockedTargetHud | null;
   cashTruckDist: number | null;

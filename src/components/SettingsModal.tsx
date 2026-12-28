@@ -446,7 +446,7 @@ export function SettingsModal({ settings, onChange, onClose }: SettingsModalProp
                   Gán lại phím bấm (Keybinds)
                 </div>
                 <p className="mt-0.5 text-xs text-white/50">
-                  Nhấn vào ô phím để đổi phím mới · Chuột phải Ngắm/Khóa mục tiêu · Chuột trái Đấm/Bắn · Lăn chuột đổi súng.
+                  Nhấn vào ô phím để đổi phím mới · Chuột phải Ngắm bắn tự do · Chuột trái Bắn/Đấm · Lăn chuột đổi súng.
                 </p>
                 {renderGroup('foot', 'Đi Bộ & Chiến Đấu')}
                 {renderGroup('vehicle', 'Điều Khiển Xe')}

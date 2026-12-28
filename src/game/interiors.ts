@@ -20,6 +20,7 @@ export interface WalkInWallCollider {
   minZ: number;
   maxZ: number;
   height: number;
+  isProp?: boolean;
 }
 
 export type WalkInKind = 'cafe' | 'taphoa' | 'pho' | 'nhapho';
@@ -42,7 +43,8 @@ function transformLocalBox(
   lz: number,
   lw: number,
   ld: number,
-  height: number
+  height: number,
+  isProp = false
 ): WalkInWallCollider {
   const cos = Math.round(Math.cos(rotY));
   const sin = Math.round(Math.sin(rotY));
@@ -56,6 +58,7 @@ function transformLocalBox(
     minZ: wz - wd / 2,
     maxZ: wz + wd / 2,
     height,
+    isProp,
   };
 }
 
@@ -375,6 +378,31 @@ export function createWalkInBuilding(
     transformLocalBox(cx, cz, rotY, -doorW / 2 - sideFrontW / 2, d / 2 - wallT / 2, sideFrontW, wallT, totalH), // Front left
     transformLocalBox(cx, cz, rotY, doorW / 2 + sideFrontW / 2, d / 2 - wallT / 2, sideFrontW, wallT, totalH), // Front right
   ];
+
+  // Solid interior furniture colliders (isProp=true so camera never snaps abruptly indoors)
+  if (kind === 'cafe') {
+    walls.push(transformLocalBox(cx, cz, rotY, 0, -3.6, 8.4, 1.55, 1.35, true)); // Espresso counter
+    for (const [tx, tz] of [[-4.2, 1.0], [4.2, 1.0], [-4.2, -1.2], [4.2, -1.2]]) {
+      walls.push(transformLocalBox(cx, cz, rotY, tx, tz, 2.48, 1.48, 0.9, true)); // Table + both stools
+    }
+    walls.push(transformLocalBox(cx, cz, rotY, 5.6, -4.6, 1.75, 1.75, 2.1, true)); // Potted monstera
+  } else if (kind === 'taphoa') {
+    for (const sx of [-4.6, 0, 4.6]) {
+      walls.push(transformLocalBox(cx, cz, rotY, sx, -1.6, 1.42, 4.78, 2.55, true)); // Shelves + stocked boxes
+    }
+    walls.push(transformLocalBox(cx, cz, rotY, -2.5, -5.2, 4.38, 1.12, 2.65, true)); // Glowing fridge
+    walls.push(transformLocalBox(cx, cz, rotY, 4.1, 2.6, 3.38, 1.28, 1.15, true)); // Checkout desk
+  } else if (kind === 'pho') {
+    walls.push(transformLocalBox(cx, cz, rotY, 0, -4.1, 9.8, 1.68, 1.25, true)); // Kitchen counter
+    for (const [tx, tz] of [[-4.1, 0.8], [0, 0.8], [4.1, 0.8], [-4.1, -1.5], [4.1, -1.5]]) {
+      walls.push(transformLocalBox(cx, cz, rotY, tx, tz, 1.98, 2.02, 0.85, true)); // Table + 4 plastic stools
+    }
+  } else {
+    walls.push(transformLocalBox(cx, cz, rotY, -1.2, -1.2, 4.58, 1.85, 1.28, true)); // Sofa + backrest
+    walls.push(transformLocalBox(cx, cz, rotY, -1.2, 0.55, 2.25, 1.16, 0.58, true)); // Coffee table
+    walls.push(transformLocalBox(cx, cz, rotY, -1.2, 3.6, 3.96, 0.52, 2.7, true)); // TV wall
+    walls.push(transformLocalBox(cx, cz, rotY, 5.2, -1.5, 2.18, 4.95, 2.9, true)); // Staircase block
+  }
 
   // Interior bounding rect in world space (for camera lowering / location label)
   const cos = Math.round(Math.cos(rotY));

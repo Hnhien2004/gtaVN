@@ -10,6 +10,7 @@ import { HudSnapshot, MinimapFrame, SAIGON_LANDMARKS, TimeOfDay, TouchInputState
 const INITIAL_HUD: HudSnapshot = {
   phase: 'title',
   timeOfDay: 'day',
+  weather: 'clear',
   character: 'lucia',
   cameraMode: 'chase',
   health: 100,
@@ -32,6 +33,7 @@ const INITIAL_HUD: HudSnapshot = {
   speedKmh: 0,
   nitro: 100,
   isDrifting: false,
+  slipstreaming: false,
   airborneTime: 0,
   comboPoints: 0,
   comboMultiplier: 1,
@@ -173,6 +175,7 @@ export default function App() {
           onToggleHeadlights={() => engineRef.current?.toggleHeadlights()}
           onReload={() => engineRef.current?.startReload()}
           onTimeChange={handleTimeChange}
+          onToggleWeather={() => engineRef.current?.toggleWeather()}
           onWeaponChange={(w) => engineRef.current?.setWeapon(w)}
           onRestart={() => engineRef.current?.restartGame()}
           onVehicleToggle={() => engineRef.current?.triggerVehicleToggle()}
@@ -181,7 +184,7 @@ export default function App() {
           onTriggerChase={() => engineRef.current?.spawnQuickPoliceChase()}
           onSwitchCharacter={() => engineRef.current?.switchCharacter()}
           onCycleCamera={() => engineRef.current?.cycleCameraMode()}
-          onSummonVehicle={() => engineRef.current?.summonVehicle()}
+          onSummonVehicle={(type) => engineRef.current?.summonVehicle(type)}
           onToggleFocus={() => engineRef.current?.toggleFocus()}
           onStartRobbery={() => engineRef.current?.triggerStoreRobbery()}
           onSetWeaponWheel={(open) => engineRef.current?.setWeaponWheelOpen(open)}
