@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { BarModal } from './components/BarModal';
 import { GameHUD } from './components/GameHUD';
 import { GarageModal } from './components/GarageModal';
+import { PhoneOverlay } from './components/PhoneOverlay';
 import { SettingsModal } from './components/SettingsModal';
+import { ShowroomModal } from './components/ShowroomModal';
 import { TitleOverlay } from './components/TitleOverlay';
+import { WashModal } from './components/WashModal';
 import { ViceGameEngine } from './game/engine';
 import { GameSettings, loadSettings } from './game/settings';
 import { HudSnapshot, MinimapFrame, SAIGON_LANDMARKS, TimeOfDay, TouchInputState } from './game/types';
@@ -40,7 +44,16 @@ const INITIAL_HUD: HudSnapshot = {
   comboTimer: 0,
   canEnterVehicle: false,
   nearbyVehicleName: '',
+  nearbyVehicleHasDriver: false,
   nearGarage: false,
+  nearWashBay: false,
+  nearShowroom: false,
+  nearBar: false,
+  barZone: 'none',
+  washActive: false,
+  vehicleDirt: 0,
+  activeEventLabel: null,
+  nguyenHueEvent: null,
   nearbyStore: null,
   activeRobbery: null,
   nearbyMission: null,
@@ -76,6 +89,25 @@ const INITIAL_HUD: HudSnapshot = {
   districtName: 'Phố Đi Bộ Nguyễn Huệ',
   bustedProgress: 0,
   garageOpen: false,
+  washOpen: false,
+  showroomOpen: false,
+  barOpen: false,
+  barDancing: false,
+  barDrunkLevel: 0,
+  phoneOpen: false,
+  phoneMessages: [],
+  cameraModeActive: false,
+  flashlightOn: false,
+  gameDay: 1,
+  gameMinute: 540,
+  gameTimeLabel: 'Thứ 2 · 09:00',
+  gamePeriodLabel: 'Buổi Sáng',
+  cinematic: null,
+  testDrive: null,
+  ferry: null,
+  ownedVehicles: ['scooter'],
+  hasSave: false,
+  saveSummary: null,
   upgrades: { engineLevel: 0, nitroLevel: 0, armorLevel: 0 },
   discoveredCount: 0,
   totalLandmarks: SAIGON_LANDMARKS.length,
@@ -159,7 +191,10 @@ export default function App() {
         <TitleOverlay
           timeOfDay={hud.timeOfDay}
           savedStats={hud.savedStats}
-          onStart={() => engineRef.current?.startGame()}
+          hasSave={hud.hasSave}
+          saveSummary={hud.saveSummary}
+          onContinue={() => engineRef.current?.continueGame()}
+          onNewGame={() => engineRef.current?.newGame()}
           onChangeTime={handleTimeChange}
           onOpenSettings={handleOpenSettings}
         />
@@ -181,6 +216,19 @@ export default function App() {
           onVehicleToggle={() => engineRef.current?.triggerVehicleToggle()}
           onStartMission={() => engineRef.current?.triggerStartMission()}
           onOpenGarage={() => engineRef.current?.useGarage()}
+          onOpenWash={() => engineRef.current?.openWashModal()}
+          onOpenShowroom={() => engineRef.current?.openShowroom()}
+          onOpenBar={() => engineRef.current?.openBar()}
+          onToggleBarDance={() => engineRef.current?.toggleBarDance()}
+          onSaveGame={() => engineRef.current?.saveGame(true)}
+          onReturnLobby={() => engineRef.current?.returnToLobby()}
+          onSkipCinematic={() => engineRef.current?.skipCinematic()}
+          onEndTestDrive={() => engineRef.current?.endTestDrive(true)}
+          onInteractNguyenHue={() => engineRef.current?.interactNguyenHueEvent()}
+          onTogglePhone={() => engineRef.current?.togglePhone()}
+          onBuyFerryTicket={() => engineRef.current?.tryBuyFerryTicket()}
+          onFerryEarlyDepart={() => engineRef.current?.triggerFerryEarlyDepart()}
+          onSkipFerry={() => engineRef.current?.skipFerryCrossing()}
           onTriggerChase={() => engineRef.current?.spawnQuickPoliceChase()}
           onSwitchCharacter={() => engineRef.current?.switchCharacter()}
           onCycleCamera={() => engineRef.current?.cycleCameraMode()}
@@ -204,6 +252,63 @@ export default function App() {
           onUpgrade={(kind) => engineRef.current?.garageUpgrade(kind)}
           onSwapPlate={() => engineRef.current?.garageSwapPlate()}
           onClose={() => engineRef.current?.closeGarage()}
+        />
+      )}
+
+      {hud.washOpen && (
+        <WashModal
+          cash={hud.cash}
+          vehicleName={hud.vehicleName}
+          vehicleDirt={hud.vehicleDirt}
+          washActive={hud.washActive}
+          onStartWash={() => engineRef.current?.garageWash()}
+          onClose={() => engineRef.current?.closeWashModal()}
+        />
+      )}
+
+      {hud.showroomOpen && (
+        <ShowroomModal
+          cash={hud.cash}
+          ownedVehicles={hud.ownedVehicles}
+          onBuy={(type, price) => engineRef.current?.showroomBuy(type, price)}
+          onSelect={(type) => engineRef.current?.showroomSelect(type)}
+          onTestDrive={(type) => engineRef.current?.startTestDrive(type)}
+          onClose={() => engineRef.current?.closeShowroom()}
+        />
+      )}
+
+      {hud.barOpen && (
+        <BarModal
+          cash={hud.cash}
+          dancing={hud.barDancing}
+          drunkLevel={hud.barDrunkLevel}
+          onOrderDrink={(drink) => engineRef.current?.orderBarDrink(drink)}
+          onToggleDance={() => engineRef.current?.toggleBarDance()}
+          onClose={() => engineRef.current?.closeBar()}
+        />
+      )}
+
+      {hud.phase === 'playing' && hud.phoneOpen && (
+        <PhoneOverlay
+          hud={hud}
+          onClose={() => engineRef.current?.closePhone()}
+          onCallService={(svc) => engineRef.current?.callPhoneService(svc)}
+          onBuyOrSummon={(type, price, owned) => {
+            if (owned) {
+              engineRef.current?.showroomSelect(type);
+              engineRef.current?.closePhone();
+            } else {
+              engineRef.current?.showroomBuy(type, price);
+            }
+          }}
+          onEnterCamera={() => engineRef.current?.enterPhoneCamera()}
+          onCapturePhoto={() => engineRef.current?.capturePhonePhoto()}
+          onExitCamera={() => engineRef.current?.exitPhoneCamera()}
+          onToggleFlashlight={() => engineRef.current?.toggleFlashlight()}
+          onCycleRadio={() => engineRef.current?.cycleRadio()}
+          onMuteToggle={handleMuteToggle}
+          onSwitchCharacter={() => engineRef.current?.switchCharacter()}
+          onSaveGame={() => engineRef.current?.saveGame(true)}
         />
       )}
 

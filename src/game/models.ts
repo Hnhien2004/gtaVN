@@ -134,7 +134,7 @@ export function createVehicleModel(
   primaryColor: number,
   shadowTexture: THREE.Texture,
   secondaryColor?: number,
-  options?: { isSwat?: boolean; isTaxi?: boolean; flagTex?: THREE.Texture }
+  options?: { isSwat?: boolean; isTaxi?: boolean; isPolice?: boolean; flagTex?: THREE.Texture }
 ): VehicleRig {
   const spec = VEHICLE_SPECS[type];
   const group = new THREE.Group();
@@ -588,6 +588,34 @@ export function createVehicleModel(
       if (isFront) frontSteerPivots.push(pivot);
     }
 
+    // Police motorcycle livery & flashing red/blue rear strobe pods (GTA 6 CSGT / Cảnh sát cơ động)
+    let policeLightRed: THREE.MeshBasicMaterial | undefined;
+    let policeLightBlue: THREE.MeshBasicMaterial | undefined;
+    if (options?.isPolice) {
+      const podPost = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.03, 0.42, 8), chromeMat);
+      podPost.position.set(0.28, 1.24, 0.92);
+      bodyTilt.add(podPost);
+      policeLightRed = new THREE.MeshBasicMaterial({ color: 0xff1133 });
+      policeLightBlue = new THREE.MeshBasicMaterial({ color: 0x22aaff });
+      const redPod = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.1, 0.14), policeLightRed);
+      redPod.position.set(-0.22, 1.15, -0.78);
+      const bluePod = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.1, 0.14), policeLightBlue);
+      bluePod.position.set(0.22, 1.15, -0.78);
+      const rearRed = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.12), policeLightRed);
+      rearRed.position.set(0.28, 1.46, 0.92);
+      const rearBlue = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.12), policeLightBlue);
+      rearBlue.position.set(-0.28, 1.46, 0.92);
+      const leftPost = podPost.clone();
+      leftPost.position.x = -0.28;
+      bodyTilt.add(leftPost, redPod, bluePod, rearRed, rearBlue);
+      const stripeMat = getCachedStdMat('cop_bike_stripe', 0x0b2255, 0.35, 0.25);
+      for (const sx of [-0.29, 0.29]) {
+        const st = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.11, 0.88), stripeMat);
+        st.position.set(sx, 0.89, -0.14);
+        bodyTilt.add(st);
+      }
+    }
+
     return {
       group,
       bodyTilt,
@@ -599,6 +627,8 @@ export function createVehicleModel(
       headlightBeams,
       underglowMesh,
       nitroFlames,
+      policeLightRed,
+      policeLightBlue,
       driverSeat: { x: 0, y: 0.28, z: 0.22, scale: 0.88, isBike: true },
       passengerSeat: { x: 0, y: 0.38, z: 0.64, scale: 0.82, isBike: true },
     };
@@ -1486,16 +1516,32 @@ export function createVehicleModel(
   const w = spec.width;
   const l = spec.length;
   const wheelRadius =
-    type === 'truck' ? 0.48 : type === 'suv' ? 0.44 : type === 'ambulance' ? 0.42 : 0.36;
+    type === 'truck' || type === 'firetruck' || type === 'military'
+      ? 0.48
+      : type === 'suv' || type === 'rescue'
+        ? 0.44
+        : type === 'ambulance'
+          ? 0.42
+          : 0.36;
   const wheelWidth =
-    type === 'truck' ? 0.34 : type === 'suv' || type === 'ambulance' ? 0.3 : 0.26;
+    type === 'truck' || type === 'firetruck' || type === 'military'
+      ? 0.34
+      : type === 'suv' || type === 'ambulance' || type === 'rescue'
+        ? 0.3
+        : 0.26;
   const groundClearance =
-    type === 'truck' ? 0.52 : type === 'suv' ? 0.42 : type === 'ambulance' ? 0.4 : 0.3;
+    type === 'truck' || type === 'military'
+      ? 0.52
+      : type === 'suv' || type === 'firetruck' || type === 'rescue'
+        ? 0.42
+        : type === 'ambulance'
+          ? 0.4
+          : 0.3;
 
   const lowerH =
-    type === 'truck'
+    type === 'truck' || type === 'firetruck' || type === 'military'
       ? 0.62
-      : type === 'suv'
+      : type === 'suv' || type === 'rescue'
         ? 0.66
         : type === 'ambulance'
           ? 0.58
@@ -1504,8 +1550,8 @@ export function createVehicleModel(
             : 0.5;
   // Split chassis around the cabin doorway so opening either hinged door reveals a REAL hollowed-out cabin!
   const doorCutFront =
-    type === 'ambulance'
-      ? -2.28
+    type === 'ambulance' || type === 'firetruck' || type === 'rescue' || type === 'military'
+      ? -l * 0.37
       : type === 'truck'
         ? -1.45
         : type === 'suv'
@@ -1514,11 +1560,11 @@ export function createVehicleModel(
             ? -0.96
             : -0.92;
   const doorCutBack =
-    type === 'ambulance'
-      ? -0.92
+    type === 'ambulance' || type === 'firetruck' || type === 'rescue' || type === 'military'
+      ? -l * 0.14
       : type === 'truck'
         ? -0.02
-        : type === 'suv'
+        : type === 'suv' || type === 'hearse'
           ? 0.48
           : 0.46;
   const frontBlockLen = Math.max(0.4, doorCutFront + l * 0.5);
@@ -2188,6 +2234,218 @@ export function createVehicleModel(
     const blueBar = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.14, 0.24), policeLightBlue);
     blueBar.position.set(0.34, groundClearance + lowerH + 0.73, 0.05);
     bodyTilt.add(blueBar);
+  } else if (type === 'firetruck') {
+    buildHollowCabin({
+      cabW: w * 0.9,
+      cabH: 0.92,
+      cabL: l * 0.26,
+      cabZ: -l * 0.25,
+      baseY: groundClearance + lowerH,
+      pillarMat: paintMat,
+      roofMat: paintMat,
+      roofLenScale: 0.96,
+      seatX: 0.52,
+      seatZ: -l * 0.24,
+      doorStripeColor: 0xf8fafc,
+    });
+    driverSeat = { x: -0.52, y: 0.36, z: -l * 0.24, scale: 0.76 };
+    passengerSeat = { x: 0.52, y: 0.36, z: -l * 0.24, scale: 0.76 };
+
+    const shutterMat = getCachedStdMat('ff_shutter', 0xcbd5e1, 0.36, 0.72);
+    const whiteMat = getCachedStdMat('ff_white', 0xf8fafc, 0.28, 0.16);
+    const ladderMat = getCachedStdMat('ff_ladder', 0xe2e8f0, 0.3, 0.8);
+    // Main pump/hose rear superstructure
+    const pumpBox = new THREE.Mesh(new THREE.BoxGeometry(w, 1.56, l * 0.62), paintMat);
+    pumpBox.position.set(0, groundClearance + lowerH + 0.78, l * 0.18);
+    pumpBox.castShadow = true;
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(w + 0.05, 0.22, l * 0.63), whiteMat);
+    stripe.position.set(0, groundClearance + lowerH + 0.24, l * 0.18);
+    bodyTilt.add(pumpBox, stripe);
+    // Side roll-up equipment bays
+    for (const sx of [-w * 0.506, w * 0.506]) {
+      for (const bz of [0.2, 2.15]) {
+        const bay = new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.05, 1.48), shutterMat);
+        bay.position.set(sx, groundClearance + lowerH + 0.85, bz);
+        bodyTilt.add(bay);
+      }
+    }
+    // Roof extension ladder & rails
+    for (const lx of [-0.36, 0.36]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.16, l * 0.58), ladderMat);
+      rail.position.set(lx, groundClearance + lowerH + 1.66, l * 0.14);
+      bodyTilt.add(rail);
+    }
+    for (let rz = -0.8; rz <= 2.9; rz += 0.52) {
+      const rung = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.07, 0.07), ladderMat);
+      rung.position.set(0, groundClearance + lowerH + 1.68, rz);
+      bodyTilt.add(rung);
+    }
+    // Water cannon turret on top
+    const turret = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.26, 0.36, 10), chromeMat);
+    turret.position.set(0, groundClearance + lowerH + 1.82, -0.5);
+    const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.11, 0.9, 8).rotateX(Math.PI / 2 - 0.15), chromeMat);
+    nozzle.position.set(0, groundClearance + lowerH + 1.98, -0.88);
+    bodyTilt.add(turret, nozzle);
+
+    const bullbar = new THREE.Mesh(new THREE.BoxGeometry(w * 0.86, 0.42, 0.22), whiteMat);
+    bullbar.position.set(0, groundClearance + 0.34, -l * 0.52);
+    bodyTilt.add(bullbar);
+
+    policeLightRed = new THREE.MeshBasicMaterial({ color: 0xff1e33 });
+    policeLightBlue = new THREE.MeshBasicMaterial({ color: 0x22aaff });
+    const barBase = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.12, 0.32), dashMat);
+    barBase.position.set(0, groundClearance + lowerH + 1.0, -l * 0.25);
+    const redBar = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.16, 0.24), policeLightRed);
+    redBar.position.set(-0.48, groundClearance + lowerH + 1.08, -l * 0.25);
+    const blueBar = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.16, 0.24), policeLightBlue);
+    blueBar.position.set(0.48, groundClearance + lowerH + 1.08, -l * 0.25);
+    bodyTilt.add(barBase, redBar, blueBar);
+  } else if (type === 'military') {
+    buildHollowCabin({
+      cabW: w * 0.88,
+      cabH: 0.78,
+      cabL: l * 0.28,
+      cabZ: -l * 0.22,
+      baseY: groundClearance + lowerH,
+      pillarMat: paintMat,
+      roofMat: paintMat,
+      roofLenScale: 0.94,
+      seatX: 0.48,
+      seatZ: -l * 0.22,
+      doorStripeColor: 0x2d3a24,
+    });
+    driverSeat = { x: -0.48, y: 0.38, z: -l * 0.22, scale: 0.76 };
+    passengerSeat = { x: 0.48, y: 0.38, z: -l * 0.22, scale: 0.76 };
+
+    const canvasMat = getCachedStdMat('mil_canvas', 0x3b492e, 0.92, 0.04);
+    const armorMat = getCachedStdMat('mil_armor', 0x252d1f, 0.76, 0.28);
+    // Heavy canvas troop cargo rear canopy
+    const bed = new THREE.Mesh(new THREE.BoxGeometry(w * 0.96, 0.48, l * 0.56), paintMat);
+    bed.position.set(0, groundClearance + lowerH + 0.24, l * 0.2);
+    const canopy = new THREE.Mesh(new THREE.BoxGeometry(w * 0.94, 1.18, l * 0.54), canvasMat);
+    canopy.position.set(0, groundClearance + lowerH + 1.04, l * 0.2);
+    canopy.castShadow = true;
+    const roofRibGeo = new THREE.BoxGeometry(w * 0.96, 0.08, 0.14);
+    for (const rz of [-0.1, 0.85, 1.8, 2.75]) {
+      const rib = new THREE.Mesh(roofRibGeo, armorMat);
+      rib.position.set(0, groundClearance + lowerH + 1.64, rz);
+      bodyTilt.add(rib);
+    }
+    const bull = new THREE.Mesh(new THREE.BoxGeometry(w * 0.88, 0.46, 0.24), armorMat);
+    bull.position.set(0, groundClearance + 0.38, -l * 0.52);
+    // Gold star emblem on sides (Quân đội Việt Nam aesthetic)
+    const starMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+    for (const sx of [-w * 0.49, w * 0.49]) {
+      const badge = new THREE.Mesh(new THREE.OctahedronGeometry(0.18, 0), starMat);
+      badge.scale.set(0.3, 1, 1);
+      badge.position.set(sx, groundClearance + lowerH + 0.92, l * 0.18);
+      bodyTilt.add(badge);
+    }
+    bodyTilt.add(bed, canopy, bull);
+
+    policeLightRed = new THREE.MeshBasicMaterial({ color: 0xff2233 });
+    policeLightBlue = new THREE.MeshBasicMaterial({ color: 0xffb703 });
+    const barBase = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.1, 0.28), dashMat);
+    barBase.position.set(0, groundClearance + lowerH + 0.86, -l * 0.22);
+    const lPod = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.14, 0.22), policeLightRed);
+    lPod.position.set(-0.36, groundClearance + lowerH + 0.92, -l * 0.22);
+    const rPod = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.14, 0.22), policeLightBlue);
+    rPod.position.set(0.36, groundClearance + lowerH + 0.92, -l * 0.22);
+    bodyTilt.add(barBase, lPod, rPod);
+  } else if (type === 'rescue') {
+    buildHollowCabin({
+      cabW: w * 0.88,
+      cabH: 0.84,
+      cabL: l * 0.28,
+      cabZ: -l * 0.24,
+      baseY: groundClearance + lowerH,
+      pillarMat: paintMat,
+      roofMat: paintMat,
+      roofLenScale: 0.94,
+      seatX: 0.48,
+      seatZ: -l * 0.23,
+      doorStripeColor: 0xfef08a,
+    });
+    driverSeat = { x: -0.48, y: 0.34, z: -l * 0.23, scale: 0.76 };
+    passengerSeat = { x: 0.48, y: 0.34, z: -l * 0.23, scale: 0.76 };
+
+    const safetyYellow = getCachedStdMat('res_yellow', 0xfacc15, 0.35, 0.2);
+    const gearBoxMat = getCachedStdMat('res_box', 0xf8fafc, 0.35, 0.2);
+    // Utility rescue cargo body + reflective yellow belt + rear crane/winch boom
+    const cargo = new THREE.Mesh(new THREE.BoxGeometry(w * 0.98, 1.38, l * 0.56), paintMat);
+    cargo.position.set(0, groundClearance + lowerH + 0.68, l * 0.2);
+    cargo.castShadow = true;
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(w + 0.04, 0.2, l * 0.57), safetyYellow);
+    stripe.position.set(0, groundClearance + lowerH + 0.32, l * 0.2);
+    const rack = new THREE.Mesh(new THREE.BoxGeometry(w * 0.82, 0.14, l * 0.46), gearBoxMat);
+    rack.position.set(0, groundClearance + lowerH + 1.44, l * 0.2);
+    // Compact orange hydraulic crane arm
+    const boom = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.28, 2.2), safetyYellow);
+    boom.position.set(0, groundClearance + lowerH + 1.66, l * 0.12);
+    boom.rotation.x = 0.28;
+    // Orange lifebuoy mounted on flank
+    const buoy = new THREE.Mesh(new THREE.TorusGeometry(0.26, 0.08, 6, 12), gearBoxMat);
+    buoy.rotation.y = Math.PI / 2;
+    buoy.position.set(w * 0.51, groundClearance + lowerH + 0.85, l * 0.28);
+    bodyTilt.add(cargo, stripe, rack, boom, buoy);
+
+    policeLightRed = new THREE.MeshBasicMaterial({ color: 0xffaa00 });
+    policeLightBlue = new THREE.MeshBasicMaterial({ color: 0xffe066 });
+    const barBase = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.12, 0.3), dashMat);
+    barBase.position.set(0, groundClearance + lowerH + 0.92, -l * 0.24);
+    const amberL = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.16, 0.24), policeLightRed);
+    amberL.position.set(-0.44, groundClearance + lowerH + 0.99, -l * 0.24);
+    const amberR = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.16, 0.24), policeLightBlue);
+    amberR.position.set(0.44, groundClearance + lowerH + 0.99, -l * 0.24);
+    bodyTilt.add(barBase, amberL, amberR);
+  } else if (type === 'hearse') {
+    buildHollowCabin({
+      cabW: w * 0.86,
+      cabH: 0.66,
+      cabL: l * 0.38,
+      cabZ: -0.25,
+      baseY: groundClearance + lowerH,
+      pillarMat: paintMat,
+      roofMat: paintMat,
+      roofLenScale: 0.95,
+      seatX: 0.42,
+      seatZ: -0.2,
+      doorStripeColor: 0xd4af37,
+    });
+    driverSeat = { x: -0.42, y: 0.04, z: -0.2, scale: 0.74 };
+    passengerSeat = { x: 0.42, y: 0.04, z: -0.2, scale: 0.74 };
+
+    const goldMat = getCachedStdMat('hearse_gold', 0xd4af37, 0.26, 0.82);
+    const flowerMat = getCachedStdMat('hearse_wreath', 0xfef3c7, 0.8, 0.05);
+    const leafMat = getCachedStdMat('hearse_leaf', 0x166534, 0.82, 0.05);
+    // Elongated black ceremonial rear canopy + gold trim rails
+    const rearCabin = new THREE.Mesh(new THREE.BoxGeometry(w * 0.86, 0.68, l * 0.46), paintMat);
+    rearCabin.position.set(0, groundClearance + lowerH + 0.35, l * 0.24);
+    rearCabin.castShadow = true;
+    const canopyGlass = new THREE.Mesh(new THREE.BoxGeometry(w * 0.88, 0.46, l * 0.38), glassMat);
+    canopyGlass.position.set(0, groundClearance + lowerH + 0.38, l * 0.22);
+    for (const sx of [-w * 0.43, w * 0.43]) {
+      const goldRail = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.07, l * 0.62), goldMat);
+      goldRail.position.set(sx, groundClearance + lowerH + 0.72, l * 0.14);
+      bodyTilt.add(goldRail);
+    }
+    // Traditional golden wreath crown & rooftop floral ornament
+    const wreath = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.09, 6, 12), leafMat);
+    wreath.position.set(0, groundClearance + lowerH + 0.94, l * 0.16);
+    const wreathFlower = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 6), flowerMat);
+    wreathFlower.position.set(0, groundClearance + lowerH + 0.98, l * 0.16);
+    const goldFrontTrim = new THREE.Mesh(new THREE.BoxGeometry(w * 0.88, 0.08, l * 0.05), goldMat);
+    goldFrontTrim.position.set(0, groundClearance + lowerH + 0.02, -l * 0.49);
+    bodyTilt.add(rearCabin, canopyGlass, wreath, wreathFlower, goldFrontTrim);
+
+    // Subtle slow amber hazard lights
+    policeLightRed = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
+    policeLightBlue = new THREE.MeshBasicMaterial({ color: 0x3f2e08 });
+    for (const sx of [-w * 0.34, w * 0.34]) {
+      const hz = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.12, 0.08), policeLightRed);
+      hz.position.set(sx, groundClearance + lowerH * 0.7, l * 0.505);
+      bodyTilt.add(hz);
+    }
   }
 
   // Optional glowing TAXI roof sign for green/yellow Saigon taxis
@@ -2266,6 +2524,10 @@ export function createVehicleModel(
       type === 'taxi' ||
       type === 'ambulance' ||
       type === 'police' ||
+      type === 'firetruck' ||
+      type === 'military' ||
+      type === 'rescue' ||
+      type === 'hearse' ||
       type === 'convertible'
     ) {
       const beam = createHeadlightBeamMesh(10.5, 2.3);

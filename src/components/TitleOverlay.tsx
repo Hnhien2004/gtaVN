@@ -1,10 +1,14 @@
-import { Play, Settings, Sun, Sunset, Moon } from 'lucide-react';
-import { SavedStats, TimeOfDay } from '../game/types';
+import { useState } from 'react';
+import { Play, RotateCcw, Settings, Sun, Sunset, Moon } from 'lucide-react';
+import { CHARACTERS, SavedStats, SaveSummary, TimeOfDay } from '../game/types';
 
 interface TitleOverlayProps {
   timeOfDay: TimeOfDay;
   savedStats: SavedStats;
-  onStart: () => void;
+  hasSave: boolean;
+  saveSummary: SaveSummary | null;
+  onContinue: () => void;
+  onNewGame: () => void;
   onChangeTime: (mode: TimeOfDay) => void;
   onOpenSettings: () => void;
 }
@@ -18,10 +22,14 @@ const TIME_OPTIONS: Array<{ id: TimeOfDay; label: string; Icon: typeof Sunset }>
 export function TitleOverlay({
   timeOfDay,
   savedStats,
-  onStart,
+  hasSave,
+  saveSummary,
+  onContinue,
+  onNewGame,
   onChangeTime,
   onOpenSettings,
 }: TitleOverlayProps) {
+  const [confirmReset, setConfirmReset] = useState(false);
   return (
     <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-6 sm:p-10">
       {/* Subtle scrim so title stays razor-legible over sunset horizon */}
@@ -85,21 +93,81 @@ export function TitleOverlay({
           Khám phá TP.HCM rực nắng qua Phố đi bộ Nguyễn Huệ, Chợ Bến Thành, Nhà thờ Đức Bà, Tháp Bitexco, vượt Cầu Ba Son tới Landmark 81 bên sông Sài Gòn ngập tràn cờ đỏ sao vàng.
         </p>
 
-        <div className="mt-7 flex flex-wrap items-center gap-5">
-          <button
-            type="button"
-            onClick={onStart}
-            className="font-display flex items-center gap-2.5 rounded-lg bg-gradient-to-r from-[#ff3f72] to-[#ff914d] px-8 py-3.5 text-lg font-bold tracking-wide text-white shadow-xl transition-transform hover:scale-[1.02] active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Play className="h-5 w-5 fill-current" />
-            <span>Bắt Đầu Chơi</span>
-          </button>
-
-          <div className="flex items-center gap-3 text-xs text-white/75 font-mono-num">
-            <span>Kỷ lục: ${savedStats.bestCash.toLocaleString('en-US')}</span>
-            <span aria-hidden="true">·</span>
-            <span>Nhiệm vụ: {savedStats.missionsCompleted}</span>
+        <div className="mt-7 flex flex-col items-start gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            {hasSave ? (
+              <>
+                <button
+                  type="button"
+                  onClick={onContinue}
+                  className="font-display flex items-center gap-2.5 rounded-lg bg-gradient-to-r from-[#ff3f72] to-[#ff914d] px-7 py-3.5 text-lg font-bold tracking-wide text-white shadow-xl transition-transform hover:scale-[1.02] active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Play className="h-5 w-5 fill-current" />
+                  <span>Tiếp Tục Chơi</span>
+                </button>
+                {confirmReset ? (
+                  <div className="flex items-center gap-2 rounded-lg border border-[#ff526f]/55 bg-[#240e17]/92 px-3 py-2">
+                    <span className="text-xs text-white/85">Xóa bản lưu cũ?</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmReset(false);
+                        onNewGame();
+                      }}
+                      className="rounded bg-[#ff3f64] px-2.5 py-1 text-xs font-bold text-white cursor-pointer"
+                    >
+                      Chơi Mới
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmReset(false)}
+                      className="rounded bg-white/10 px-2 py-1 text-xs text-white/75 cursor-pointer"
+                    >
+                      Hủy
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmReset(true)}
+                    className="font-display flex items-center gap-2 rounded-lg border border-white/25 bg-[#120e1c]/85 px-5 py-3.5 text-sm font-bold text-white transition-colors hover:bg-white/15 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <RotateCcw className="h-4 w-4" />
+                    <span>Chơi Mới</span>
+                  </button>
+                )}
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={onNewGame}
+                className="font-display flex items-center gap-2.5 rounded-lg bg-gradient-to-r from-[#ff3f72] to-[#ff914d] px-8 py-3.5 text-lg font-bold tracking-wide text-white shadow-xl transition-transform hover:scale-[1.02] active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Play className="h-5 w-5 fill-current" />
+                <span>Chơi Mới</span>
+              </button>
+            )}
           </div>
+
+          {hasSave && saveSummary ? (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-white/80 font-mono-num">
+              <span className="text-[#4ade80] font-bold">
+                ${saveSummary.cash.toLocaleString('en-US')}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>{CHARACTERS[saveSummary.character].name}</span>
+              <span aria-hidden="true">·</span>
+              <span>{saveSummary.ownedCount} xe đã mua</span>
+              <span aria-hidden="true">·</span>
+              <span>Lưu: {saveSummary.savedAt}</span>
+            </div>
+          ) : (
+            <div className="flex items-center gap-3 text-xs text-white/75 font-mono-num">
+              <span>Kỷ lục: ${savedStats.bestCash.toLocaleString('en-US')}</span>
+              <span aria-hidden="true">·</span>
+              <span>Nhiệm vụ: {savedStats.missionsCompleted}</span>
+            </div>
+          )}
         </div>
       </div>
 

@@ -816,6 +816,137 @@ export class ViceAudioEngine {
     osc.stop(time + 0.18);
   }
 
+  public playTicketBeep(): void {
+    if (!this.ctx || !this.sfxGain || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(1180, now);
+    osc.frequency.setValueAtTime(1560, now + 0.065);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.18, now + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    osc.connect(gain);
+    gain.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.24);
+    // Paper ticket print click
+    if (this.noiseBuffer) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const filt = this.ctx.createBiquadFilter();
+      filt.type = 'bandpass';
+      filt.frequency.value = 2400;
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.08, now + 0.14);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+      src.connect(filt);
+      filt.connect(ng);
+      ng.connect(this.sfxGain);
+      src.start(now + 0.14);
+      src.stop(now + 0.3);
+    }
+  }
+
+  public playBarrierMotor(): void {
+    if (!this.ctx || !this.sfxGain || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(140, now);
+    osc.frequency.linearRampToValueAtTime(210, now + 0.35);
+    const filt = this.ctx.createBiquadFilter();
+    filt.type = 'lowpass';
+    filt.frequency.value = 500;
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.08, now + 0.04);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+    osc.connect(filt);
+    filt.connect(gain);
+    gain.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.44);
+  }
+
+  public playFerryHorn(): void {
+    if (!this.ctx || !this.sfxGain || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    // Deep dual-tone steel ferry foghorn
+    for (const freq of [108, 136]) {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(freq, now);
+      osc.frequency.linearRampToValueAtTime(freq * 0.96, now + 1.55);
+      const filt = this.ctx.createBiquadFilter();
+      filt.type = 'lowpass';
+      filt.frequency.value = 340;
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.18, now + 0.14);
+      gain.gain.setValueAtTime(0.16, now + 1.1);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 1.7);
+      osc.connect(filt);
+      filt.connect(gain);
+      gain.connect(this.sfxGain);
+      osc.start(now);
+      osc.stop(now + 1.75);
+    }
+  }
+
+  public playRampClank(): void {
+    if (!this.ctx || !this.sfxGain || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(160, now);
+    osc.frequency.exponentialRampToValueAtTime(52, now + 0.12);
+    const filt = this.ctx.createBiquadFilter();
+    filt.type = 'bandpass';
+    filt.frequency.value = 420;
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.14, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    osc.connect(filt);
+    filt.connect(gain);
+    gain.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.18);
+  }
+
+  public playDieselChug(): void {
+    if (!this.ctx || !this.sfxGain || this.muted || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(64, now);
+    osc.frequency.exponentialRampToValueAtTime(34, now + 0.14);
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.11, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    osc.connect(gain);
+    gain.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.2);
+
+    if (this.noiseBuffer) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const filt = this.ctx.createBiquadFilter();
+      filt.type = 'lowpass';
+      filt.frequency.value = 520;
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.035, now);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+      src.connect(filt);
+      filt.connect(ng);
+      ng.connect(this.sfxGain);
+      src.start(now);
+      src.stop(now + 0.3);
+    }
+  }
+
   public dispose(): void {
     if (this.radioTimer !== null) {
       window.clearInterval(this.radioTimer);

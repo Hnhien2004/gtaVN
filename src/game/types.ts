@@ -23,7 +23,11 @@ export type VehicleType =
   | 'patrol_boat'
   | 'airboat'
   | 'fishing_boat'
-  | 'yacht';
+  | 'yacht'
+  | 'firetruck'
+  | 'military'
+  | 'rescue'
+  | 'hearse';
 
 export function isWatercraftType(t: VehicleType): boolean {
   return (
@@ -64,6 +68,10 @@ export const VEHICLE_CATEGORIES: VehicleCategory[] = [
       'muscle',
       'truck',
       'police',
+      'firetruck',
+      'military',
+      'rescue',
+      'hearse',
       'bus',
     ],
   },
@@ -102,7 +110,8 @@ export type PedPersonality =
   | 'chatter'
   | 'beach_chill'
   | 'street_vendor'
-  | 'cafe_sitter';
+  | 'cafe_sitter'
+  | 'swimmer';
 
 export type PedTrait = 'friendly' | 'shy' | 'bold' | 'grumpy' | 'chill';
 
@@ -128,6 +137,7 @@ export const PED_PERSONALITY_LABELS: Record<PedPersonality, string> = {
   beach_chill: 'Khách dạo bờ sông',
   street_vendor: 'Người bán hàng rong',
   cafe_sitter: 'Khách uống cà phê',
+  swimmer: 'Người đang bơi',
 };
 
 export interface VehicleSpec {
@@ -412,7 +422,204 @@ export const VEHICLE_SPECS: Record<VehicleType, VehicleSpec> = {
     defaultColor: 0xf7f9fc,
     secondaryColor: 0x18253a,
   },
+  firetruck: {
+    type: 'firetruck',
+    name: 'Xe Chữa Cháy 114',
+    maxSpeed: 42,
+    accel: 21,
+    brake: 30,
+    turnRate: 1.75,
+    driftGrip: 0.9,
+    width: 2.55,
+    length: 7.4,
+    height: 3.1,
+    defaultColor: 0xdc1e26,
+    secondaryColor: 0xf1f5f9,
+  },
+  military: {
+    type: 'military',
+    name: 'Xe Quân Sự',
+    maxSpeed: 40,
+    accel: 20,
+    brake: 32,
+    turnRate: 1.82,
+    driftGrip: 0.92,
+    width: 2.52,
+    length: 6.4,
+    height: 2.75,
+    defaultColor: 0x4b5d3b,
+    secondaryColor: 0x262e1f,
+  },
+  rescue: {
+    type: 'rescue',
+    name: 'Xe Cứu Nạn · Hộ Đê',
+    maxSpeed: 41,
+    accel: 22,
+    brake: 32,
+    turnRate: 1.88,
+    driftGrip: 0.9,
+    width: 2.48,
+    length: 6.2,
+    height: 2.55,
+    defaultColor: 0xf97316,
+    secondaryColor: 0xfef3c7,
+  },
+  hearse: {
+    type: 'hearse',
+    name: 'Xe Tang Nghi Lễ',
+    maxSpeed: 30,
+    accel: 14,
+    brake: 28,
+    turnRate: 1.92,
+    driftGrip: 0.92,
+    width: 2.22,
+    length: 6.3,
+    height: 2.02,
+    defaultColor: 0x12141a,
+    secondaryColor: 0xd4af37,
+  },
 };
+
+export interface ShowroomEntry {
+  type: VehicleType;
+  price: number;
+  tag: string;
+  desc: string;
+}
+
+export const SHOWROOM_CATALOG: ShowroomEntry[] = [
+  { type: 'scooter', price: 900, tag: 'Phố', desc: 'Tay ga linh hoạt lượn phố Sài Gòn' },
+  { type: 'taxi', price: 1400, tag: 'Đô thị', desc: 'Sedan bền bỉ, dễ điều khiển' },
+  { type: 'convertible', price: 2800, tag: 'Mui trần', desc: 'Dạo mát Phố đi bộ Nguyễn Huệ' },
+  { type: 'muscle', price: 3600, tag: 'Cơ bắp', desc: 'V8 gầm rú, drift bén' },
+  { type: 'suv', price: 4200, tag: 'SUV', desc: 'Rộng rãi, đầm chắc chống va chạm' },
+  { type: 'truck', price: 4600, tag: 'Bán tải', desc: 'Gầm cao vượt địa hình' },
+  { type: 'bike', price: 3200, tag: 'Mô-tô', desc: 'Dòng naked đi phượt cực đã' },
+  { type: 'jdm', price: 5800, tag: 'Đua đêm', desc: 'Xe độ cánh gió chuyên đua phố' },
+  { type: 'sportbike', price: 6500, tag: 'Phân khối lớn', desc: 'Tốc độ tối đa vượt trội' },
+  { type: 'supercar', price: 9500, tag: 'Siêu xe', desc: 'Biểu tượng tốc độ Sài Gòn VI' },
+  { type: 'speedboat', price: 7200, tag: 'Đường thủy', desc: 'Cano cao tốc rẽ sóng sông Sài Gòn' },
+  { type: 'yacht', price: 14500, tag: 'Du thuyền', desc: 'Siêu du thuyền 2 tầng sang trọng' },
+];
+
+export interface BarDrinkItem {
+  id: 'cocktail' | 'whiskey' | 'champagne';
+  name: string;
+  price: number;
+  heal: number;
+  focusGain: number;
+  buzz: number;
+  color: string;
+  desc: string;
+}
+
+export const BAR_DRINKS: BarDrinkItem[] = [
+  {
+    id: 'cocktail',
+    name: 'Cocktail Sài Gòn Đêm',
+    price: 80,
+    heal: 18,
+    focusGain: 25,
+    buzz: 0.25,
+    color: '#ff4f9a',
+    desc: 'Hương trái cây nhiệt đới, tỉnh táo nhẹ',
+  },
+  {
+    id: 'whiskey',
+    name: 'Whiskey Đá Lạnh',
+    price: 160,
+    heal: 30,
+    focusGain: 45,
+    buzz: 0.45,
+    color: '#f59e0b',
+    desc: 'Đậm vị nồng ấm, hồi nhanh tinh thần',
+  },
+  {
+    id: 'champagne',
+    name: 'Champagne VIP',
+    price: 380,
+    heal: 55,
+    focusGain: 100,
+    buzz: 0.65,
+    color: '#fde047',
+    desc: 'Chai VIP bàn trung tâm, hồi phục mạnh',
+  },
+];
+
+export interface GameSaveData {
+  version: number;
+  savedAt: string;
+  cash: number;
+  character: CharacterId;
+  playerX: number;
+  playerY: number;
+  playerZ: number;
+  playerHeading: number;
+  timeOfDay: TimeOfDay;
+  gameDay?: number;
+  gameMinute?: number;
+  weather: WeatherMode;
+  health: number;
+  armor: number;
+  stamina: number;
+  focus: number;
+  nitro: number;
+  weapon: WeaponId;
+  magAmmo: number;
+  wantedStars: number;
+  wantedScore: number;
+  upgrades: VehicleUpgrades;
+  ownedVehicles: VehicleType[];
+  activeMission: ActiveMissionState | null;
+  discoveredLandmarks: string[];
+  savedStats: SavedStats;
+}
+
+export interface SaveSummary {
+  savedAt: string;
+  cash: number;
+  character: CharacterId;
+  timeOfDay: TimeOfDay;
+  missionsCompleted: number;
+  ownedCount: number;
+}
+
+export type NguyenHueEventKind = 'none' | 'dating' | 'concert' | 'holiday';
+
+export interface NguyenHueEventHud {
+  kind: NguyenHueEventKind;
+  title: string;
+  subtitle: string;
+  phase: 'announcing' | 'active';
+  interactLabel?: string;
+  dist: number;
+  canInteract: boolean;
+}
+
+export interface PhoneMessage {
+  id: number;
+  sender: string;
+  text: string;
+  time: string;
+  tag?: 'event' | 'service' | 'city';
+}
+
+export interface VenueCinematicState {
+  kind: 'wash' | 'tune';
+  tunePart?: 'engine' | 'nitro' | 'armor' | 'paint';
+  title: string;
+  stepIndex: number;
+  totalSteps: number;
+  stepLabel: string;
+  elapsed: number;
+  duration: number;
+}
+
+export interface TestDriveHud {
+  vehicleName: string;
+  timeLeft: number;
+  total: number;
+}
 
 export interface RadioStationInfo {
   id: RadioStationId;
@@ -645,6 +852,25 @@ export interface LockedTargetHud {
   label: string;
 }
 
+export interface FerryHudState {
+  phase: 'unloading' | 'boarding' | 'closing' | 'crossing';
+  currentDock: 'nhabe' | 'binhkhanh';
+  targetDock: 'nhabe' | 'binhkhanh';
+  onFerry: boolean;
+  nearBooth: 'none' | 'nhabe' | 'binhkhanh';
+  lane: 'none' | 'bike' | 'car';
+  wrongLane: boolean;
+  vehicleKind: 'foot' | 'bike' | 'car';
+  ticketPaid: boolean;
+  ticketPriceVnd: string;
+  ticketPriceUsd: number;
+  countdown: number;
+  crossingProgress: number; // 0..1
+  crossingTimeLeft: number;
+  ferryWaitNextSec: number;
+  prompt: string | null;
+}
+
 export interface HudSnapshot {
   phase: GamePhase;
   timeOfDay: TimeOfDay;
@@ -678,7 +904,16 @@ export interface HudSnapshot {
   comboTimer: number;
   canEnterVehicle: boolean;
   nearbyVehicleName: string;
+  nearbyVehicleHasDriver: boolean;
   nearGarage: boolean;
+  nearWashBay: boolean;
+  nearShowroom: boolean;
+  nearBar: boolean;
+  barZone: 'none' | 'counter' | 'dance';
+  washActive: boolean;
+  vehicleDirt: number;
+  activeEventLabel: string | null;
+  nguyenHueEvent: NguyenHueEventHud | null;
   nearbyStore: NearbyStoreHud | null;
   activeRobbery: StoreRobberyHud | null;
   nearbyMission: MissionBeaconInfo | null;
@@ -717,6 +952,25 @@ export interface HudSnapshot {
   districtName: string;
   bustedProgress: number;
   garageOpen: boolean;
+  washOpen: boolean;
+  showroomOpen: boolean;
+  barOpen: boolean;
+  barDancing: boolean;
+  barDrunkLevel: number;
+  phoneOpen: boolean;
+  phoneMessages: PhoneMessage[];
+  cameraModeActive: boolean;
+  flashlightOn: boolean;
+  gameDay: number;
+  gameMinute: number;
+  gameTimeLabel: string;
+  gamePeriodLabel: string;
+  cinematic: VenueCinematicState | null;
+  testDrive: TestDriveHud | null;
+  ferry: FerryHudState | null;
+  ownedVehicles: VehicleType[];
+  hasSave: boolean;
+  saveSummary: SaveSummary | null;
   upgrades: VehicleUpgrades;
   discoveredCount: number;
   totalLandmarks: number;
@@ -742,12 +996,24 @@ export interface MinimapEntity {
     | 'beacon'
     | 'mission_target'
     | 'garage'
+    | 'wash'
+    | 'showroom'
+    | 'bar'
     | 'store'
     | 'cash_truck'
     | 'partner'
     | 'thief'
     | 'boat'
-    | 'roadblock';
+    | 'roadblock'
+    | 'priority'
+    | 'racer'
+    | 'biker'
+    | 'nh_event'
+    | 'ferry'
+    | 'ferry_terminal'
+    | 'monkey_island'
+    | 'memorial'
+    | 'beach_304';
   color?: string;
   heading?: number;
 }

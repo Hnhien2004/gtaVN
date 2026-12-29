@@ -183,13 +183,116 @@ export function Minimap({ getFrame }: MinimapProps) {
         } else if (e.type === 'garage') {
           ctx.fillStyle = '#4ade80';
           ctx.beginPath();
-          ctx.arc(ex, ey, 5.2, 0, Math.PI * 2);
+          ctx.arc(ex, ey, 5.4, 0, Math.PI * 2);
           ctx.fill();
           ctx.fillStyle = '#0d0a14';
           ctx.font = 'bold 8px "Chakra Petch", sans-serif';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           ctx.fillText('G', ex, ey + 0.5);
+        } else if (e.type === 'wash') {
+          ctx.fillStyle = '#38bdf8';
+          ctx.beginPath();
+          ctx.arc(ex, ey, 5.0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#061522';
+          ctx.font = 'bold 7.5px "Chakra Petch", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('W', ex, ey + 0.5);
+        } else if (e.type === 'nh_event') {
+          ctx.save();
+          ctx.translate(ex, ey);
+          ctx.rotate(Math.PI / 4);
+          ctx.fillStyle = '#ff4f9a';
+          ctx.fillRect(-4.6, -4.6, 9.2, 9.2);
+          ctx.strokeStyle = '#fde047';
+          ctx.lineWidth = 1.4;
+          ctx.strokeRect(-4.6, -4.6, 9.2, 9.2);
+          ctx.restore();
+        } else if (e.type === 'showroom') {
+          ctx.fillStyle = '#fbbf24';
+          ctx.beginPath();
+          ctx.arc(ex, ey, 5.4, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#0d0a14';
+          ctx.font = 'bold 8px "Chakra Petch", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('S', ex, ey + 0.5);
+        } else if (e.type === 'bar') {
+          ctx.fillStyle = '#ff2d85';
+          ctx.beginPath();
+          ctx.arc(ex, ey, 5.6, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.font = 'bold 7px "Chakra Petch", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('♪', ex, ey + 0.5);
+        } else if (e.type === 'priority') {
+          const isAlt = Math.sin(blinkTick * 1.6) > 0;
+          ctx.fillStyle = e.color ?? (isAlt ? '#ff3344' : '#facc15');
+          ctx.beginPath();
+          ctx.arc(ex, ey, 4.0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        } else if (e.type === 'racer') {
+          ctx.fillStyle = '#22d3ee';
+          ctx.fillRect(ex - 2.6, ey - 2.6, 5.2, 5.2);
+        } else if (e.type === 'biker') {
+          ctx.fillStyle = '#fb923c';
+          ctx.beginPath();
+          ctx.arc(ex, ey, 2.8, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (e.type === 'ferry') {
+          ctx.fillStyle = '#facc15';
+          ctx.fillRect(ex - 5, ey - 7, 10, 14);
+          ctx.strokeStyle = '#0c4a6e';
+          ctx.lineWidth = 1.2;
+          ctx.strokeRect(ex - 5, ey - 7, 10, 14);
+        } else if (e.type === 'ferry_terminal') {
+          ctx.fillStyle = '#38bdf8';
+          ctx.beginPath();
+          ctx.arc(ex, ey, 5.4, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#061522';
+          ctx.font = 'bold 8px "Chakra Petch", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('P', ex, ey + 0.5);
+        } else if (e.type === 'monkey_island') {
+          ctx.fillStyle = '#d97706';
+          ctx.beginPath();
+          ctx.arc(ex, ey, 5.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.font = 'bold 7.5px "Chakra Petch", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('K', ex, ey + 0.5);
+        } else if (e.type === 'memorial') {
+          ctx.fillStyle = '#ef4444';
+          ctx.beginPath();
+          ctx.arc(ex, ey, 5.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#fef08a';
+          ctx.font = 'bold 7.5px "Chakra Petch", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('D', ex, ey + 0.5);
+        } else if (e.type === 'beach_304') {
+          ctx.fillStyle = '#06b6d4';
+          ctx.beginPath();
+          ctx.arc(ex, ey, 5.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#061522';
+          ctx.font = 'bold 7.5px "Chakra Petch", sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('B', ex, ey + 0.5);
         } else if (e.type === 'store') {
           ctx.fillStyle = '#ffc83d';
           ctx.fillRect(ex - 4.5, ey - 4.5, 9, 9);

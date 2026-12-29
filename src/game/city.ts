@@ -1,6 +1,20 @@
 import * as THREE from 'three';
 import { createWalkInBuilding, InteriorZone } from './interiors';
 import {
+  BuiltNguyenHueEvents,
+  createGarageAndWashVenue,
+  createNguyenHueEventProps,
+  createNightclubVenue,
+  createShowroomVenue,
+} from './venues';
+import {
+  BuiltExpansion,
+  buildWorldExpansion,
+  getExpansionDistrictName,
+  getExpansionGroundHeight,
+  isExpansionWater,
+} from './expansion';
+import {
   createBaSonBridge,
   createBanhMiCart,
   createBeachUmbrella,
@@ -99,7 +113,30 @@ export interface BuiltCity {
   shoreFoam: THREE.Mesh;
   clouds: { mesh: THREE.Group; baseX: number; speed: number }[];
   garagePos: { x: number; z: number };
+  garageWashPos: { x: number; z: number };
   garageRing: THREE.Mesh;
+  garageWashRing: THREE.Mesh;
+  garageWashNozzleMat: THREE.MeshBasicMaterial;
+  garageWashStaffSpots: Array<{ x: number; z: number; yaw: number }>;
+  garageMechStaffSpots: Array<{ x: number; z: number; yaw: number }>;
+  garageBayHeading: number;
+  garageWashHeading: number;
+  showroomPos: { x: number; z: number };
+  showroomSpawnPos: { x: number; z: number; heading: number };
+  showroomRing: THREE.Mesh;
+  showroomTurntables: THREE.Group[];
+  showroomStaffSpots: Array<{ x: number; z: number; yaw: number; role: 'advisor' | 'attendant' }>;
+  nhEvents: BuiltNguyenHueEvents;
+  expansion: BuiltExpansion;
+  barPos: { x: number; z: number };
+  barCounterPos: { x: number; z: number };
+  barDanceCenter: { x: number; z: number };
+  barDancerSpots: Array<{ x: number; z: number; yaw: number }>;
+  barBartenderSpot: { x: number; z: number; yaw: number };
+  barDjSpot: { x: number; z: number; yaw: number };
+  barParkedSpots: Array<{ x: number; z: number; heading: number }>;
+  barDanceTiles: THREE.MeshBasicMaterial[];
+  barLasers: THREE.Mesh[];
   accentLights: THREE.PointLight[];
   oceanMat: THREE.MeshStandardMaterial;
   oceanUniforms: {
@@ -129,6 +166,8 @@ export interface BuiltCity {
   getWaterSurfaceY: (x: number, z: number, time: number) => number;
   getDistrictName: (x: number, z: number) => string;
   getGroundHeight: (x: number, z: number) => { y: number; slopeBoost: number; onRamp: boolean };
+  queryColliders: (x: number, z: number, radius: number) => BoxCollider[];
+  queryPropColliders: (x: number, z: number, radius: number) => CylinderCollider[];
 }
 
 export const ROAD_COORDS = [-140, -70, 0, 70, 140];
@@ -205,14 +244,14 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
     group.add(fl.group);
     flags.push(fl.handle);
     if (withStand && y < 1.0) {
-      addPole(x, z, Math.max(0.55, 0.62 * scale), 7.8 * scale);
+      addPole(x, z, Math.max(0.66, 0.74 * scale), 8.4 * scale);
     }
     return fl;
   };
 
   // 1. Sông Sài Gòn (Saigon River) + Soft Riverbed
   const seabed = new THREE.Mesh(
-    new THREE.PlaneGeometry(1600, 1600),
+    new THREE.PlaneGeometry(2600, 3000),
     new THREE.MeshStandardMaterial({
       color: 0x164a58,
       roughness: 0.96,
@@ -220,7 +259,7 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
     })
   );
   seabed.rotation.x = -Math.PI / 2;
-  seabed.position.y = -3.8;
+  seabed.position.set(80, -3.8, 480);
   group.add(seabed);
 
   const oceanUniforms = {
@@ -314,10 +353,10 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
          diffuseColor.rgb = waterCol;`
       );
   };
-  const oceanGeo = new THREE.PlaneGeometry(1600, 1600, 36, 36);
+  const oceanGeo = new THREE.PlaneGeometry(2600, 3000, 44, 48);
   oceanGeo.rotateX(-Math.PI / 2);
   const ocean = new THREE.Mesh(oceanGeo, oceanMat);
-  ocean.position.y = OCEAN_BASE_Y;
+  ocean.position.set(80, OCEAN_BASE_Y, 480);
   ocean.receiveShadow = false;
   group.add(ocean);
 
@@ -442,6 +481,9 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
   bollardInst.instanceMatrix.needsUpdate = true;
   bollardInst.computeBoundingSphere();
   group.add(bollardInst);
+  for (const bz of bollardCoords) {
+    addPole(RIVER_WEST_X - 1.1, bz, 0.36, 1.3);
+  }
 
   // Continuous sleek riverfront handrail segments flanking bridges & leaving open pier walkways
   for (const [sz, ez] of [
@@ -464,7 +506,7 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
     const bench = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.52, 2.4), benchMat);
     bench.position.set(RIVER_WEST_X - 4.8, 0.42, bz);
     group.add(bench);
-    addBoxProp(RIVER_WEST_X - 4.8, bz, 0.92, 2.58, 0.78);
+    addBoxProp(RIVER_WEST_X - 4.8, bz, 0.96, 2.64, 0.85);
     if (bz % 56 === 0) {
       const umb = createBeachUmbrella(bz > 0 ? 0xdc2626 : 0x0284c7);
       umb.position.set(154.5, 0.2, bz + 8);
@@ -472,14 +514,14 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
       const tbl = createCafeTableSet(bz > 0 ? 0x2563eb : 0xdc2626);
       tbl.position.set(154.5, 0.2, bz + 8);
       group.add(tbl);
-      addPole(154.5, bz + 8, 1.02, 2.8);
+      addPole(154.5, bz + 8, 1.12, 2.8);
     }
   }
   for (const tz of [-64, -28, 60, 96]) {
     const shadeTree = createBroadleafTree(0.95, tz === 60 ? 0xa855f7 : undefined);
     shadeTree.position.set(152.0, 0.14, tz);
     group.add(shadeTree);
-    addPole(152.0, tz, 0.58, 5.2);
+    addPole(152.0, tz, 0.68, 5.4);
   }
   // Bạch Đằng pier waiting pavilion canopy (Waterbus station)
   const canopyMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.6 });
@@ -535,10 +577,11 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
       const pil = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.32, 4.8, 8), pilingMat);
       pil.position.set(px, -1.9, pz);
       group.add(pil);
+      addPole(px, pz, 0.42, 4.8, 'river');
     }
   }
   addVietnamFlag(195, 0.32, 28.6, 0.85, 0, false);
-  addPole(195, 28.6, 0.45, 7.2);
+  addPole(195, 28.6, 0.52, 7.6);
 
   // North Ba Son Boat Slip (x=166..194, z=-82..-74)
   const northDock = new THREE.Mesh(new THREE.BoxGeometry(28, 0.36, 8), pierWoodMat);
@@ -550,10 +593,11 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
       const pil = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.32, 4.8, 8), pilingMat);
       pil.position.set(px, -1.9, pz);
       group.add(pil);
+      addPole(px, pz, 0.42, 4.8, 'river');
     }
   }
   addVietnamFlag(193, 0.32, -81.4, 0.82, 0, false);
-  addPole(193, -81.4, 0.45, 7.2);
+  addPole(193, -81.4, 0.52, 7.6);
 
   // 2b. Thủ Thiêm / Vinhomes Central Park East Bank (x=264..412, z=-195..195)
   const eastLand = new THREE.Mesh(
@@ -639,7 +683,7 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
       palm.group.rotation.y = rand() * Math.PI * 2;
       group.add(palm.group);
       palmCrowns.push(palm);
-      addPole(pxPos, pzPos, 0.42, 8.8);
+      addPole(pxPos, pzPos, 0.52, 9.0);
     }
   }
 
@@ -691,29 +735,29 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
 
   // Solid layered bridge colliders: guardrails, slanted pylons & concrete river piers
   const addBridgeColliders = (bridgeZ: number, deckW: number, isMain: boolean) => {
-    const railOffset = deckW / 2 - 0.2;
+    const railOffset = deckW / 2 - 0.12;
     const riverLen = RIVER_EAST_X - RIVER_WEST_X;
     const riverCx = (RIVER_WEST_X + RIVER_EAST_X) / 2;
     const westApproachLen = RIVER_WEST_X - BRIDGE_START_X;
     const eastApproachLen = BRIDGE_END_X - RIVER_EAST_X;
     for (const side of [-1, 1]) {
       const rz = bridgeZ + side * railOffset;
-      // Land-side ramp guardrails block pedestrians/cars from walking through the sides
-      addBoxProp(BRIDGE_START_X + westApproachLen / 2, rz, westApproachLen, 0.65, 2.2, 'all');
-      addBoxProp(RIVER_EAST_X + eastApproachLen / 2, rz, eastApproachLen, 0.65, 2.2, 'all');
+      // Wide solid ramp guardrails prevent high-speed cars & walking players from clipping through bridge sides
+      addBoxProp(BRIDGE_START_X + westApproachLen / 2, rz, westApproachLen, 1.25, 3.0, 'all');
+      addBoxProp(RIVER_EAST_X + eastApproachLen / 2, rz, eastApproachLen, 1.25, 3.0, 'all');
       // River-span deck guardrails (active on bridge so boats still cruise underneath!)
-      addBoxProp(riverCx, rz, riverLen, 0.65, 10.5, 'bridge');
+      addBoxProp(riverCx, rz, riverLen, 1.25, 12.0, 'bridge');
     }
     // Concrete river piers spaced across Sông Sài Gòn (matches i=4, 11, 18 in createBaSonBridge)
     const segLen = (BRIDGE_END_X - BRIDGE_START_X) / 22;
     for (const pi of [4, 11, 18]) {
       const px = BRIDGE_START_X + (pi + 0.5) * segLen;
-      addBoxProp(px, bridgeZ, 2.8, deckW * 0.74, 8.2, 'river');
+      addBoxProp(px, bridgeZ, 3.2, deckW * 0.78, 8.6, 'river');
     }
     // Asymmetric slanted white pylon bases on Cầu Ba Son
     if (isMain) {
       for (const side of [-1, 1]) {
-        addBoxProp(216, bridgeZ + side * (deckW / 2 + 0.3), 3.0, 2.4, 56, 'bridge');
+        addBoxProp(216, bridgeZ + side * (deckW / 2 + 0.35), 3.4, 2.8, 56, 'bridge');
       }
     }
   };
@@ -951,7 +995,7 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
         lamp.group.rotation.y = rot;
         group.add(lamp.group);
         lampBulbMats.push(lamp.bulbMat);
-        addPole(lx, lz, 0.38, 6.8);
+        addPole(lx, lz, 0.5, 7.0);
       }
 
       // 1) PHỐ ĐI BỘ NGUYỄN HUỆ (bx=2, bz=1 -> cx=35, cz=-35)
@@ -1021,7 +1065,7 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
           palm.group.position.set(cx + px, 0.18, cz + pz);
           group.add(palm.group);
           palmCrowns.push(palm);
-          addPole(cx + px, cz + pz, 0.42, 8.6);
+          addPole(cx + px, cz + pz, 0.52, 8.8);
         }
         const flowerBedMat = new THREE.MeshStandardMaterial({ color: 0x78716c, roughness: 0.85 });
         const flowerMat = new THREE.MeshStandardMaterial({ color: 0xfb7185, roughness: 0.8 });
@@ -1033,7 +1077,7 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
           const blooms = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.18, 0.8), flowerMat);
           blooms.position.set(cx + fx, 1.06, cz + fz);
           group.add(bed, hedge, blooms);
-          addBoxProp(cx + fx, cz + fz, 3.8, 1.8, 1.15);
+          addBoxProp(cx + fx, cz + fz, 3.92, 1.94, 1.2);
         }
         for (const [tx, tz, scol, ucol] of [
           [-15.5, 4, 0x2563eb, 0xdc2626],
@@ -1046,7 +1090,7 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
           const umb = createBeachUmbrella(ucol);
           umb.position.set(cx + tx, 0.19, cz + tz);
           group.add(set, umb);
-          addPole(cx + tx, cz + tz, 1.02, 2.8);
+          addPole(cx + tx, cz + tz, 1.12, 2.8);
         }
         const nhCart = createBanhMiCart(0xea580c);
         nhCart.position.set(cx + 12.5, 0.19, cz + 17.5);
@@ -1078,7 +1122,7 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
         const btCafe = createCafeTableSet(0xdc2626);
         btCafe.position.set(cx + 12, 0.16, cz + 19.5);
         group.add(btCafe);
-        addPole(cx + 12, cz + 19.5, 1.02, 0.9);
+        addPole(cx + 12, cz + 19.5, 1.12, 0.95);
         colliders.push({ minX: cx - 18.2, maxX: cx + 18.2, minZ: cz - 16.5, maxZ: cz + 16.5, height: 18 });
         continue;
       }
@@ -1150,6 +1194,21 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
         continue;
       }
 
+      // 5B) GARAGE SÀI GÒN & RỬA XE BỌT NƯỚC (bx=3, bz=3 -> cx=105, cz=105)
+      if (bx === 3 && bz === 3) {
+        continue;
+      }
+
+      // 5C) SHOWROOM SAIGON AUTO (bx=2, bz=3 -> cx=35, cz=105) — separate from Garage
+      if (bx === 2 && bz === 3) {
+        continue;
+      }
+
+      // 5D) SÀI GÒN NIGHTCLUB / Quán BAR Đêm (bx=1, bz=0 -> cx=-35, cz=-105)
+      if (bx === 1 && bz === 0) {
+        continue;
+      }
+
       // 6) Cảng Sài Gòn Container Yard (bx=0, bz>=2)
       if (bx === 0 && bz >= 2) {
         const contTextures = [textures.containerRed, textures.containerTeal, textures.containerAmber];
@@ -1212,12 +1271,12 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
             const umb = createBeachUmbrella(0xdc2626);
             umb.position.set(px + 9.2, 0.16, pz + 3.2);
             group.add(set, umb);
-            addPole(px + 9.2, pz + 3.2, 1.02, 2.8);
+            addPole(px + 9.2, pz + 3.2, 1.12, 2.8);
           } else if (walkIn === 'pho') {
             const set = createCafeTableSet(0xdc2626);
             set.position.set(px - 3.6, 0.16, pz + 8.6);
             group.add(set);
-            addPole(px - 3.6, pz + 8.6, 1.02, 0.9);
+            addPole(px - 3.6, pz + 8.6, 1.12, 0.95);
           }
           continue;
         }
@@ -1307,6 +1366,8 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
           strutL.rotation.x = 0.45;
           const strutR = strutL.clone();
           strutR.position.x = px + bw * 0.36;
+          addPole(px - bw * 0.36, pz + bd / 2 + 1.4, 0.24, 4.1);
+          addPole(px + bw * 0.36, pz + bd / 2 + 1.4, 0.24, 4.1);
 
           const balc = new THREE.Mesh(new THREE.BoxGeometry(bw * 0.78, 0.26, 1.15), railTrimMat);
           balc.position.set(px, 0.14 + 8.0, pz + bd / 2 + 0.48);
@@ -1356,40 +1417,27 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
     }
   }
 
-  // 5. Độ Xe Sài Gòn Garage Beacon (Repair, Refill Nitro, Respray, Clear 1 Star!)
-  const garagePos = { x: 70, z: 70 };
-  const garageGroup = new THREE.Group();
-  garageGroup.position.set(garagePos.x, 0.08, garagePos.z);
+  // 5. Three Dedicated Off-Road Venues: Garage & Foam Wash, Separate Showroom, and Walk-in Nightclub BAR
+  // (Old roadside ring at (70, 70) removed!)
+  const garageVenue = createGarageAndWashVenue(105, 105, Math.PI);
+  group.add(garageVenue.group);
+  for (const w of garageVenue.walls) colliders.push(w);
+  const garagePos = garageVenue.bayPos;
+  const garageRing = garageVenue.ring;
 
-  const gRingGeo = new THREE.RingGeometry(4.0, 4.9, 32);
-  gRingGeo.rotateX(-Math.PI / 2);
-  const garageRing = new THREE.Mesh(
-    gRingGeo,
-    new THREE.MeshBasicMaterial({ color: 0x4ade80, side: THREE.DoubleSide })
-  );
-  garageRing.position.y = 0.08;
-  garageGroup.add(garageRing);
+  const showroomVenue = createShowroomVenue(35, 105, Math.PI);
+  group.add(showroomVenue.group);
+  interiors.push(showroomVenue.zone);
+  for (const w of showroomVenue.walls) colliders.push(w);
 
-  const gSign = new THREE.Mesh(
-    new THREE.PlaneGeometry(9.2, 2.3),
-    new THREE.MeshBasicMaterial({ map: textures.neonSigns[3], side: THREE.DoubleSide })
-  );
-  gSign.position.set(0, 6.2, -5.2);
-  garageGroup.add(gSign);
+  const barVenue = createNightclubVenue(-35, -105, 0);
+  group.add(barVenue.group);
+  interiors.push(barVenue.zone);
+  for (const w of barVenue.walls) colliders.push(w);
 
-  const gBeam = new THREE.Mesh(
-    new THREE.CylinderGeometry(3.8, 4.2, 12, 24, 1, true),
-    new THREE.MeshBasicMaterial({
-      color: 0x4ade80,
-      transparent: true,
-      opacity: 0.12,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    })
-  );
-  gBeam.position.y = 6;
-  garageGroup.add(gBeam);
-  group.add(garageGroup);
+  // Phố đi bộ Nguyễn Huệ dynamic real-life event props (hidden by default; appear randomly with advance alert)
+  const nhEvents = createNguyenHueEventProps(35, -24);
+  group.add(nhEvents.root);
 
   // 6. Riverside Palms along Bến Bạch Đằng & Quận 1 boulevards
   for (let z = -155; z <= 155; z += 26) {
@@ -1399,7 +1447,7 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
     palm.group.rotation.y = rand() * Math.PI * 2;
     group.add(palm.group);
     palmCrowns.push(palm);
-    addPole(151.5, z, 0.42, 8.8);
+    addPole(151.5, z, 0.52, 9.0);
   }
 
   // 7. Traffic Lights & Zebra Crosswalks at Quận 1 Intersections
@@ -1449,11 +1497,11 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
     ewB.group.position.set(ix - 8.7, 0.06, iz + 8.7);
     ewB.group.rotation.y = Math.PI / 2;
     group.add(nsA.group, nsB.group, ewA.group, ewB.group);
-    // Exact vertical steel pole colliders (0.52m covers base flange + pedBox + sideHead; mast arm stays overhead)
-    addPole(ix - 8.7, iz - 8.7, 0.52, 6.2);
-    addPole(ix + 8.7, iz + 8.7, 0.52, 6.2);
-    addPole(ix + 8.7, iz - 8.7, 0.52, 6.2);
-    addPole(ix - 8.7, iz + 8.7, 0.52, 6.2);
+    // Exact vertical steel pole colliders (0.64m covers base flange + pole + secondary signal head; mast arm stays overhead)
+    addPole(ix - 8.7, iz - 8.7, 0.64, 6.2);
+    addPole(ix + 8.7, iz + 8.7, 0.64, 6.2);
+    addPole(ix + 8.7, iz - 8.7, 0.64, 6.2);
+    addPole(ix - 8.7, iz + 8.7, 0.64, 6.2);
 
     trafficLights.push({
       x: ix,
@@ -1556,6 +1604,24 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
     return { info, group: bg, ring };
   });
 
+  // Southern Open-World Expansion: Quận 7 - Nhà Bè -> Phà Bình Khánh -> Cần Giờ
+  const expansion = buildWorldExpansion(textures.roadStraight, textures.vietnamFlag);
+  group.add(expansion.group);
+  for (const c of expansion.colliders) colliders.push(c);
+  for (const p of expansion.propColliders) propColliders.push(p);
+  for (const fl of expansion.flags) flags.push(fl);
+  for (const bm of expansion.lampBulbMats) lampBulbMats.push(bm);
+  for (const tl of expansion.trafficLights) {
+    trafficLights.push({
+      x: tl.x,
+      z: tl.z,
+      phaseOffset: tl.phaseOffset,
+      nsLights: tl.nsLights,
+      ewLights: tl.ewLights,
+      state: 'ns_green',
+    });
+  }
+
   const getWaterSurfaceY = (x: number, z: number, time: number): number => {
     const w1 = Math.sin(x * 0.068 + time * 1.45) * 0.24;
     const w2 = Math.cos(-z * 0.055 + time * 1.15) * 0.2;
@@ -1579,6 +1645,15 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
 
   const isWater = (x: number, z: number): boolean => {
     if (isOnPierOrDock(x, z)) return false;
+    // Check Southern Expansion (Q7, Sông Soài Rạp, live Ferry deck, Cần Giờ, Biển 30/4)
+    const expWater = isExpansionWater(
+      x,
+      z,
+      expansion.ferry.z,
+      expansion.ferry.northFlapAngle < 0.35,
+      expansion.ferry.southFlapAngle < 0.35
+    );
+    if (expWater !== null) return expWater;
     // Saigon River channel stays water so boats/cano cruise cleanly UNDER Cầu Ba Son!
     if (x > RIVER_WEST_X && x < RIVER_EAST_X) return true;
     // District 1 West Bank
@@ -1589,6 +1664,8 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
   };
 
   const getDistrictName = (x: number, z: number): string => {
+    const expDist = getExpansionDistrictName(x, z);
+    if (expDist) return expDist;
     if (isOnBridge(x, z)) {
       return Math.abs(z - BRIDGE_MAIN_Z) <= 8.5 ? 'Cầu Ba Son · Sông Sài Gòn' : 'Cầu Thủ Thiêm';
     }
@@ -1606,7 +1683,15 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
     if (x >= 0 && x <= 70 && z >= 0 && z <= 70) return 'Chợ Bến Thành · Quận 1';
     if (x >= -70 && x <= 0 && z >= -70 && z <= 0) return 'Nhà Thờ Đức Bà';
     if (x >= -70 && x <= 0 && z >= 0 && z <= 70) return 'Bưu Điện Trung Tâm';
-    if (Math.hypot(x - garagePos.x, z - garagePos.z) < 16) return 'Độ Xe Sài Gòn';
+    if (Math.hypot(x - garagePos.x, z - garagePos.z) < 22 || Math.hypot(x - 105, z - 105) < 26) {
+      return 'Garage & Rửa Xe Sài Gòn';
+    }
+    if (Math.hypot(x - showroomVenue.entryPos.x, z - showroomVenue.entryPos.z) < 24 || Math.hypot(x - 35, z - 105) < 26) {
+      return 'Showroom Saigon Auto';
+    }
+    if (Math.hypot(x - barVenue.danceCenter.x, z - barVenue.danceCenter.z) < 24 || Math.hypot(x - -35, z - -105) < 26) {
+      return 'Sài Gòn Nightclub (Quán BAR)';
+    }
     if (x < -70 && z > 40) return 'Cảng Sài Gòn';
     return 'Trung Tâm Quận 1 · TP.HCM';
   };
@@ -1619,14 +1704,14 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
     if (x >= BRIDGE_START_X && x <= BRIDGE_END_X) {
       if (Math.abs(z - BRIDGE_MAIN_Z) <= 8.5) {
         return {
-          y: getBridgeDeckY(x, BRIDGE_START_X, BRIDGE_END_X, 8.4) + 0.08,
+          y: getBridgeDeckY(x, BRIDGE_START_X, BRIDGE_END_X, 8.4) + 0.1,
           slopeBoost: 0,
           onRamp: false,
         };
       }
       if (Math.abs(z - BRIDGE_SOUTH_Z) <= 7.5) {
         return {
-          y: getBridgeDeckY(x, BRIDGE_START_X, BRIDGE_END_X, 6.4) + 0.08,
+          y: getBridgeDeckY(x, BRIDGE_START_X, BRIDGE_END_X, 6.4) + 0.1,
           slopeBoost: 0,
           onRamp: false,
         };
@@ -1635,11 +1720,48 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
     if (isOnPierOrDock(x, z)) {
       return { y: 0.32, slopeBoost: 0, onRamp: false };
     }
+    // Southern Expansion ground (Huỳnh Tấn Phát, ramps, live Ferry deck, Cần Giờ, Biển 30/4)
+    const expY = getExpansionGroundHeight(
+      x,
+      z,
+      expansion.ferry.z,
+      expansion.ferry.northFlapAngle < 0.35,
+      expansion.ferry.southFlapAngle < 0.35
+    );
+    if (expY !== null) {
+      return { y: expY, slopeBoost: 0, onRamp: false };
+    }
     if (x > RIVER_WEST_X && x < RIVER_EAST_X) {
       return { y: -3.6, slopeBoost: 0, onRamp: false };
     }
     if (x < -206 || x > EAST_BANK_MAX_X || z < -195 || z > 195) {
       return { y: -3.6, slopeBoost: 0, onRamp: false };
+    }
+    // Walk-in furnished shop interiors have raised floor slab at y = 0.30
+    for (const iz of interiors) {
+      if (x >= iz.minX && x <= iz.maxX && z >= iz.minZ && z <= iz.maxZ) {
+        return { y: 0.3, slopeBoost: 0, onRamp: false };
+      }
+    }
+    // Bến Bạch Đằng promenade deck
+    if (x >= 148 && x <= RIVER_WEST_X && z >= -195 && z <= 195) {
+      return { y: 0.14, slopeBoost: 0, onRamp: false };
+    }
+    // District 1 raised sidewalks (54x54 slabs inside 70m road grid) & Phố Đi Bộ Nguyễn Huệ plaza
+    for (let bx = 0; bx < 4; bx++) {
+      const cx = (ROAD_COORDS[bx] + ROAD_COORDS[bx + 1]) / 2;
+      if (Math.abs(x - cx) <= 27) {
+        for (let bz = 0; bz < 4; bz++) {
+          const cz = (ROAD_COORDS[bz] + ROAD_COORDS[bz + 1]) / 2;
+          if (Math.abs(z - cz) <= 27) {
+            return { y: bx === 2 && bz === 1 ? 0.18 : 0.14, slopeBoost: 0, onRamp: false };
+          }
+        }
+      }
+    }
+    // Landmark 81 East Bank stone plaza
+    if (Math.abs(x - LANDMARK_81_POS.x) <= 42 && Math.abs(z - LANDMARK_81_POS.z) <= 46) {
+      return { y: 0.15, slopeBoost: 0, onRamp: false };
     }
     return { y: 0.04, slopeBoost: 0, onRamp: false };
   };
@@ -1686,6 +1808,7 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
     cap.position.set(0, 3.8, 0);
     sg.add(cap);
     group.add(sg);
+    addPole(def.x, def.z, 0.44, 3.6);
 
     return { id: def.id, name: def.name, x: def.x, z: def.z, reward: def.reward, cooldown: 0, ring };
   });
@@ -1708,7 +1831,30 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
     shoreFoam,
     clouds,
     garagePos,
+    garageWashPos: garageVenue.washPos,
     garageRing,
+    garageWashRing: garageVenue.washRing,
+    garageWashNozzleMat: garageVenue.washNozzleMat,
+    garageWashStaffSpots: garageVenue.washStaffSpots,
+    garageMechStaffSpots: garageVenue.mechStaffSpots,
+    garageBayHeading: garageVenue.bayHeading,
+    garageWashHeading: garageVenue.washHeading,
+    showroomPos: showroomVenue.entryPos,
+    showroomSpawnPos: showroomVenue.spawnPos,
+    showroomRing: showroomVenue.ring,
+    showroomTurntables: showroomVenue.turntables,
+    showroomStaffSpots: showroomVenue.staffSpots,
+    nhEvents,
+    expansion,
+    barPos: barVenue.entryPos,
+    barCounterPos: barVenue.counterPos,
+    barDanceCenter: barVenue.danceCenter,
+    barDancerSpots: barVenue.dancerSpots,
+    barBartenderSpot: barVenue.bartenderSpot,
+    barDjSpot: barVenue.djSpot,
+    barParkedSpots: barVenue.parkedSpots,
+    barDanceTiles: barVenue.danceTiles,
+    barLasers: barVenue.lasers,
     accentLights,
     oceanMat,
     oceanUniforms,
@@ -1730,5 +1876,112 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
     getWaterSurfaceY,
     getDistrictName,
     getGroundHeight,
+    ...(() => {
+      const CELL = 24;
+      const cellKey = (cx: number, cz: number): number => (cx + 128) * 512 + (cz + 128);
+      const boxGrid = new Map<number, number[]>();
+      const propGrid = new Map<number, number[]>();
+
+      for (let i = 0; i < colliders.length; i++) {
+        const c = colliders[i];
+        const minCx = Math.floor(c.minX / CELL);
+        const maxCx = Math.floor(c.maxX / CELL);
+        const minCz = Math.floor(c.minZ / CELL);
+        const maxCz = Math.floor(c.maxZ / CELL);
+        for (let cx = minCx; cx <= maxCx; cx++) {
+          for (let cz = minCz; cz <= maxCz; cz++) {
+            const k = cellKey(cx, cz);
+            let bucket = boxGrid.get(k);
+            if (!bucket) {
+              bucket = [];
+              boxGrid.set(k, bucket);
+            }
+            bucket.push(i);
+          }
+        }
+      }
+
+      for (let i = 0; i < propColliders.length; i++) {
+        const p = propColliders[i];
+        const minCx = Math.floor((p.x - p.radius) / CELL);
+        const maxCx = Math.floor((p.x + p.radius) / CELL);
+        const minCz = Math.floor((p.z - p.radius) / CELL);
+        const maxCz = Math.floor((p.z + p.radius) / CELL);
+        for (let cx = minCx; cx <= maxCx; cx++) {
+          for (let cz = minCz; cz <= maxCz; cz++) {
+            const k = cellKey(cx, cz);
+            let bucket = propGrid.get(k);
+            if (!bucket) {
+              bucket = [];
+              propGrid.set(k, bucket);
+            }
+            bucket.push(i);
+          }
+        }
+      }
+
+      const boxSeen = new Int32Array(colliders.length);
+      const propSeen = new Int32Array(propColliders.length);
+      let boxStamp = 1;
+      let propStamp = 1;
+      const boxOut: BoxCollider[] = [];
+      const propOut: CylinderCollider[] = [];
+
+      const queryColliders = (x: number, z: number, radius: number): BoxCollider[] => {
+        boxOut.length = 0;
+        boxStamp = (boxStamp + 1) | 0;
+        if (boxStamp <= 0) {
+          boxSeen.fill(0);
+          boxStamp = 1;
+        }
+        const minCx = Math.floor((x - radius) / CELL);
+        const maxCx = Math.floor((x + radius) / CELL);
+        const minCz = Math.floor((z - radius) / CELL);
+        const maxCz = Math.floor((z + radius) / CELL);
+        for (let cx = minCx; cx <= maxCx; cx++) {
+          for (let cz = minCz; cz <= maxCz; cz++) {
+            const bucket = boxGrid.get(cellKey(cx, cz));
+            if (!bucket) continue;
+            for (let i = 0; i < bucket.length; i++) {
+              const idx = bucket[i];
+              if (boxSeen[idx] !== boxStamp) {
+                boxSeen[idx] = boxStamp;
+                boxOut.push(colliders[idx]);
+              }
+            }
+          }
+        }
+        return boxOut;
+      };
+
+      const queryPropColliders = (x: number, z: number, radius: number): CylinderCollider[] => {
+        propOut.length = 0;
+        propStamp = (propStamp + 1) | 0;
+        if (propStamp <= 0) {
+          propSeen.fill(0);
+          propStamp = 1;
+        }
+        const minCx = Math.floor((x - radius) / CELL);
+        const maxCx = Math.floor((x + radius) / CELL);
+        const minCz = Math.floor((z - radius) / CELL);
+        const maxCz = Math.floor((z + radius) / CELL);
+        for (let cx = minCx; cx <= maxCx; cx++) {
+          for (let cz = minCz; cz <= maxCz; cz++) {
+            const bucket = propGrid.get(cellKey(cx, cz));
+            if (!bucket) continue;
+            for (let i = 0; i < bucket.length; i++) {
+              const idx = bucket[i];
+              if (propSeen[idx] !== propStamp) {
+                propSeen[idx] = propStamp;
+                propOut.push(propColliders[idx]);
+              }
+            }
+          }
+        }
+        return propOut;
+      };
+
+      return { queryColliders, queryPropColliders };
+    })(),
   };
 }

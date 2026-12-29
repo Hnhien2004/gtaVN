@@ -71,7 +71,7 @@ export function GarageModal({
             <div className="flex items-center gap-2">
               <Wrench className="h-5 w-5 text-[#4ade80]" />
               <h2 className="font-display text-2xl font-bold tracking-wide text-white">
-                Độ Xe Sài Gòn
+                Garage Sài Gòn
               </h2>
             </div>
             <p className="mt-0.5 text-xs text-white/60">
@@ -93,8 +93,8 @@ export function GarageModal({
           </div>
         </div>
 
-        {/* Quick Repair & Swap Plate */}
-        <div className="mt-4 grid grid-cols-2 gap-2.5">
+        {/* Quick Repair & Swap Plate (Car Wash moved to its own bay modal) */}
+        <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
           <button
             type="button"
             onClick={onRepair}
@@ -102,8 +102,8 @@ export function GarageModal({
             className="flex items-center justify-between rounded-lg border border-[#4ade80]/50 bg-[#0e1f17] px-3.5 py-2.5 text-left transition-colors hover:bg-[#142d21] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
           >
             <div>
-              <div className="text-xs font-bold text-[#4ade80]">Sửa Xe &amp; Đầy Nitro</div>
-              <div className="text-[10px] text-white/60">Phục hồi 100% độ bền</div>
+              <div className="text-xs font-bold text-[#4ade80]">Sửa Xe Toàn Bộ</div>
+              <div className="text-[10px] text-white/60">100% bền + kính nguyên</div>
             </div>
             <span className="font-mono-num text-xs font-bold text-white">$250</span>
           </button>
@@ -119,7 +119,7 @@ export function GarageModal({
               <div>
                 <div className="text-xs font-bold text-[#ffd26d]">Đổi Biển Số</div>
                 <div className="text-[10px] text-white/60">
-                  {wantedStars > 0 ? 'Giảm 2★ truy nã CSGT' : 'Đang không truy nã'}
+                  {wantedStars > 0 ? 'Giảm 2★ truy nã' : 'Không truy nã'}
                 </div>
               </div>
             </div>
@@ -160,7 +160,7 @@ export function GarageModal({
         {/* Performance Upgrades */}
         <div className="mt-4 space-y-2">
           <div className="text-xs font-semibold text-white/80">
-            Nâng Cấp Hiệu Năng (Lưu vĩnh viễn mọi xe)
+            Độ & Lắp Ráp Chi Tiết (cắt cảnh 16 giây cùng 2 thợ máy)
           </div>
           {UPGRADE_ROWS.map(({ kind, key, label, desc, color, Icon }) => {
             const lvl = upgrades[key];

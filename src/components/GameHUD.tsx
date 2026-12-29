@@ -5,18 +5,23 @@ import {
   Car,
   CloudRain,
   Crosshair,
+  Droplets,
   Flame,
   Hand,
   Heart,
   Lightbulb,
+  LogOut,
   MapPin,
   Moon,
+  Music,
   Pause,
   Play,
   Radio,
   RotateCcw,
+  Save,
   Settings,
   ShieldAlert,
+  Smartphone,
   Ship,
   Star,
   Store,
@@ -26,6 +31,7 @@ import {
   Users,
   Volume2,
   VolumeX,
+  Wine,
   Wrench,
   X,
   Zap,
@@ -63,6 +69,19 @@ interface GameHUDProps {
   onVehicleToggle: () => void;
   onStartMission: () => void;
   onOpenGarage: () => void;
+  onOpenWash: () => void;
+  onOpenShowroom: () => void;
+  onOpenBar: () => void;
+  onToggleBarDance: () => void;
+  onSaveGame: () => void;
+  onReturnLobby: () => void;
+  onSkipCinematic: () => void;
+  onEndTestDrive: () => void;
+  onInteractNguyenHue: () => void;
+  onTogglePhone: () => void;
+  onBuyFerryTicket: () => void;
+  onFerryEarlyDepart: () => void;
+  onSkipFerry: () => void;
   onTriggerChase: () => void;
   onSwitchCharacter: () => void;
   onCycleCamera: () => void;
@@ -108,6 +127,19 @@ export function GameHUD({
   onVehicleToggle,
   onStartMission,
   onOpenGarage,
+  onOpenWash,
+  onOpenShowroom,
+  onOpenBar,
+  onToggleBarDance,
+  onSaveGame,
+  onReturnLobby,
+  onSkipCinematic,
+  onEndTestDrive,
+  onInteractNguyenHue,
+  onTogglePhone,
+  onBuyFerryTicket,
+  onFerryEarlyDepart,
+  onSkipFerry,
   onTriggerChase,
   onSwitchCharacter,
   onCycleCamera,
@@ -151,10 +183,87 @@ export function GameHUD({
         />
       )}
 
-      {/* Pointer Lock Escape Hint */}
-      {hud.phase === 'playing' && hud.pointerLocked && (
-        <div className="pointer-events-none fixed left-1/2 top-16 -translate-x-1/2 rounded bg-[#100d1a]/82 px-3 py-1 text-[11px] font-medium text-white/75">
-          Nhấn Esc để mở khóa chuột
+      {/* Hide regular HUD chrome during full-screen Camera viewfinder or Garage/Wash Cinematic */}
+      {hud.cinematic && (
+        <div className="pointer-events-auto fixed bottom-6 left-1/2 z-30 w-[min(92vw,520px)] -translate-x-1/2 rounded-xl border border-white/20 bg-[#0b0e17]/92 px-5 py-3.5 text-white shadow-2xl">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-[#38bdf8]">
+                {hud.cinematic.title} · Bước {hud.cinematic.stepIndex}/{hud.cinematic.totalSteps}
+              </div>
+              <div className="truncate text-sm font-bold text-white">
+                {hud.cinematic.stepLabel}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onSkipCinematic}
+              className="shrink-0 rounded-md border border-white/20 bg-white/10 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-white/20 whitespace-nowrap cursor-pointer"
+            >
+              Bỏ qua [Esc]
+            </button>
+          </div>
+          <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-white/15">
+            <div
+              className="h-full rounded-full transition-[width] duration-100"
+              style={{
+                width: `${Math.min(100, Math.round((hud.cinematic.elapsed / Math.max(0.1, hud.cinematic.duration)) * 100))}%`,
+                backgroundColor: hud.cinematic.kind === 'wash' ? '#38bdf8' : '#4ade80',
+              }}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Showroom 30s Test Drive Top Countdown Bar */}
+      {hud.phase === 'playing' && hud.testDrive && !hud.cinematic && (
+        <div className="pointer-events-auto fixed left-1/2 top-4 z-30 flex -translate-x-1/2 items-center gap-3 rounded-xl border border-[#38bdf8]/55 bg-[#0a1624]/92 px-4 py-2 text-white shadow-xl">
+          <div>
+            <div className="text-[10px] font-semibold text-[#38bdf8]">
+              Lái thử Showroom · {hud.testDrive.vehicleName}
+            </div>
+            <div className="mt-1 h-1.5 w-44 overflow-hidden rounded-full bg-white/15">
+              <div
+                className="h-full rounded-full bg-[#38bdf8] transition-[width] duration-100"
+                style={{
+                  width: `${Math.max(0, Math.min(100, (hud.testDrive.timeLeft / Math.max(1, hud.testDrive.total)) * 100))}%`,
+                }}
+              />
+            </div>
+          </div>
+          <div className="font-mono-num text-lg font-bold text-white">
+            {Math.ceil(hud.testDrive.timeLeft)}s
+          </div>
+          <button
+            type="button"
+            onClick={onEndTestDrive}
+            className="rounded-md border border-white/20 bg-white/10 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-white/20 whitespace-nowrap cursor-pointer"
+          >
+            Thoát [Esc]
+          </button>
+        </div>
+      )}
+
+      {/* Pointer Lock Z Toggle, Clock & Active Event Hint */}
+      {hud.phase === 'playing' && !hud.cinematic && !hud.cameraModeActive && (
+        <div className="pointer-events-none fixed left-1/2 top-16 -translate-x-1/2 flex flex-col items-center gap-1">
+          <div className="rounded bg-[#100d1a]/82 px-3 py-1 text-[11px] font-medium text-white/80">
+            {hud.testDrive
+              ? 'Đang lái thử · Z khóa/mở chuột · Esc thoát lái thử'
+              : hud.pointerLocked
+                ? 'Z thoát chuột · M Điện thoại · Esc Tạm dừng'
+                : 'Z khóa chuột · M Điện thoại · Esc Tạm dừng'}
+          </div>
+          {hud.activeEventLabel && (
+            <div className="rounded border border-[#fbbf24]/45 bg-[#1b1408]/90 px-3 py-0.5 text-[10px] font-bold tracking-wide text-[#ffd26d]">
+              {hud.activeEventLabel}
+            </div>
+          )}
+          {hud.nguyenHueEvent && hud.nguyenHueEvent.phase === 'announcing' && (
+            <div className="rounded border border-[#ff4f9a]/50 bg-[#260e1f]/92 px-3 py-0.5 text-[10px] font-bold text-[#ff8ac0]">
+              Sắp diễn ra tại Nguyễn Huệ: {hud.nguyenHueEvent.title}
+            </div>
+          )}
         </div>
       )}
 
@@ -743,10 +852,21 @@ export function GameHUD({
             <span>[{formatKeyCode(kb.focus)}]</span>
           </button>
         </div>
+        <div className="flex items-center justify-between gap-2 text-[10px] text-white/70">
+          <span className="font-mono-num">{hud.gameTimeLabel} · {hud.gamePeriodLabel}</span>
+          <button
+            type="button"
+            onClick={onTogglePhone}
+            className="pointer-events-auto flex items-center gap-1 rounded bg-[#111626]/90 px-1.5 py-0.5 text-[10px] font-semibold text-[#38bdf8] hover:text-white cursor-pointer"
+          >
+            <Smartphone className="h-3 w-3" />
+            <span>[M]</span>
+          </button>
+        </div>
       </div>
 
       {/* Contextual Action Prompts (Bottom Center) */}
-      {(hud.nearbyMission || hud.canEnterVehicle || hud.nearGarage || hud.nearbyStore || hud.activeRobbery || (hud.nearbyNpcPrompt && !hud.inVehicle)) && (
+      {!hud.cinematic && !hud.cameraModeActive && (hud.nearbyMission || hud.canEnterVehicle || hud.nearGarage || hud.nearWashBay || hud.nearShowroom || hud.nearBar || hud.barDancing || hud.nguyenHueEvent?.canInteract || hud.nearbyStore || hud.activeRobbery || (hud.nearbyNpcPrompt && !hud.inVehicle)) && (
         <div className="pointer-events-auto absolute bottom-6 left-1/2 flex -translate-x-1/2 flex-col items-center gap-2">
           {hud.nearbyNpcPrompt && !hud.inVehicle && !hud.activeRobbery && (
             <div className="flex items-center gap-2 rounded-lg border border-white/20 bg-[#100d1a]/90 px-3 py-1.5 text-[11px] text-white/90 shadow-lg">
@@ -775,7 +895,7 @@ export function GameHUD({
               </div>
             </div>
           )}
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-center gap-2">
             {hud.nearGarage && (
               <button
                 type="button"
@@ -783,7 +903,56 @@ export function GameHUD({
                 className="font-display flex items-center gap-1.5 rounded-lg border border-[#4ade80]/70 bg-[#0d1a14]/94 px-4 py-2 text-xs font-bold text-[#4ade80] shadow-lg whitespace-nowrap cursor-pointer"
               >
                 <Wrench className="h-4 w-4" />
-                <span>[E] Mở Độ Xe Sài Gòn</span>
+                <span>[E] Xưởng Độ &amp; Sửa Xe</span>
+              </button>
+            )}
+            {hud.nearWashBay && (
+              <button
+                type="button"
+                onClick={onOpenWash}
+                className="font-display flex items-center gap-1.5 rounded-lg border border-[#38bdf8]/70 bg-[#0a1c2e]/94 px-4 py-2 text-xs font-bold text-[#38bdf8] shadow-lg whitespace-nowrap cursor-pointer"
+              >
+                <Droplets className="h-4 w-4" />
+                <span>[E] Rửa Xe Bọt Nước ({Math.round(hud.vehicleDirt)}% bụi)</span>
+              </button>
+            )}
+            {hud.nguyenHueEvent?.canInteract && hud.nguyenHueEvent.interactLabel && (
+              <button
+                type="button"
+                onClick={onInteractNguyenHue}
+                className="font-display flex items-center gap-1.5 rounded-lg border border-[#ff4f9a]/75 bg-[#281022]/94 px-4 py-2 text-xs font-bold text-[#ff8ac0] shadow-lg whitespace-nowrap cursor-pointer"
+              >
+                <span>[E] {hud.nguyenHueEvent.interactLabel}</span>
+              </button>
+            )}
+            {hud.nearShowroom && (
+              <button
+                type="button"
+                onClick={onOpenShowroom}
+                className="font-display flex items-center gap-1.5 rounded-lg border border-[#fbbf24]/70 bg-[#1f1809]/94 px-4 py-2 text-xs font-bold text-[#fbbf24] shadow-lg whitespace-nowrap cursor-pointer"
+              >
+                <Car className="h-4 w-4" />
+                <span>[E] Showroom Mua &amp; Đổi Xe</span>
+              </button>
+            )}
+            {hud.nearBar && hud.barZone === 'counter' && (
+              <button
+                type="button"
+                onClick={onOpenBar}
+                className="font-display flex items-center gap-1.5 rounded-lg border border-[#ff2d85]/70 bg-[#240d1d]/94 px-4 py-2 text-xs font-bold text-[#ff8ac0] shadow-lg whitespace-nowrap cursor-pointer"
+              >
+                <Wine className="h-4 w-4" />
+                <span>[E] Quầy Rót Rượu</span>
+              </button>
+            )}
+            {(hud.barZone === 'dance' || hud.barDancing) && (
+              <button
+                type="button"
+                onClick={onToggleBarDance}
+                className="font-display flex items-center gap-1.5 rounded-lg border border-[#38e8ff]/70 bg-[#0c1f2b]/94 px-4 py-2 text-xs font-bold text-[#38e8ff] shadow-lg whitespace-nowrap cursor-pointer"
+              >
+                <Music className="h-4 w-4" />
+                <span>[E] {hud.barDancing ? 'Dừng Nhảy' : 'Nhảy Cùng DJ & NPC'}</span>
               </button>
             )}
             {hud.nearbyStore && !hud.activeRobbery && (
@@ -818,12 +987,71 @@ export function GameHUD({
               <button
               type="button"
               onClick={onVehicleToggle}
-              className="font-display flex items-center gap-1.5 rounded-lg border border-white/25 bg-[#100d1a]/92 px-4 py-2 text-xs font-bold text-white shadow-lg whitespace-nowrap cursor-pointer"
+              className={`font-display flex items-center gap-1.5 rounded-lg border px-4 py-2 text-xs font-bold text-white shadow-lg whitespace-nowrap cursor-pointer ${
+                hud.nearbyVehicleHasDriver
+                  ? 'border-[#ff526f]/70 bg-[#2b0c16]/94'
+                  : 'border-white/25 bg-[#100d1a]/92'
+              }`}
             >
-              <Car className="h-4 w-4 text-[#ff8f59]" />
-              <span>[F] Lên {hud.nearbyVehicleName}</span>
+              <Car className={`h-4 w-4 ${hud.nearbyVehicleHasDriver ? 'text-[#ff526f]' : 'text-[#ff8f59]'}`} />
+              <span>
+                [{formatKeyCode(kb.enterVehicle)}] {hud.nearbyVehicleHasDriver ? 'Cướp' : 'Mở cửa lên'} {hud.nearbyVehicleName}
+              </span>
             </button>
           )}
+            {hud.ferry && hud.ferry.nearBooth !== 'none' && !hud.ferry.ticketPaid && (
+              <button
+                type="button"
+                onClick={onBuyFerryTicket}
+                className={`font-display flex items-center gap-1.5 rounded-lg border px-4 py-2 text-xs font-bold shadow-lg whitespace-nowrap cursor-pointer ${
+                  hud.ferry.wrongLane
+                    ? 'border-[#f59e0b]/80 bg-[#261605]/94 text-[#fde68a]'
+                    : 'border-[#38bdf8]/80 bg-[#061826]/94 text-[#7dd3fc]'
+                }`}
+              >
+                <Ship className="h-4 w-4" />
+                <span>{hud.ferry.prompt}</span>
+              </button>
+            )}
+            {hud.ferry && hud.ferry.onFerry && hud.ferry.phase === 'boarding' && (
+              <button
+                type="button"
+                onClick={onFerryEarlyDepart}
+                className="font-display flex items-center gap-1.5 rounded-lg border border-[#facc15]/80 bg-[#1e1a05]/94 px-4 py-2 text-xs font-bold text-[#fde047] shadow-lg whitespace-nowrap cursor-pointer"
+              >
+                <Ship className="h-4 w-4" />
+                <span>{hud.ferry.prompt}</span>
+              </button>
+            )}
+            {hud.ferry && hud.ferry.onFerry && hud.ferry.phase === 'crossing' && (
+              <div className="flex flex-col items-center gap-1.5 rounded-lg border border-[#38bdf8]/60 bg-[#061826]/94 px-4 py-2.5 text-center shadow-lg">
+                <div className="flex items-center gap-2 text-xs font-bold text-[#e0f2fe]">
+                  <Ship className="h-3.5 w-3.5 text-[#38bdf8]" />
+                  <span>
+                    Đang vượt sông Soài Rạp → {hud.ferry.targetDock === 'binhkhanh' ? 'Bình Khánh (Cần Giờ)' : 'Nhà Bè (Q7)'}
+                  </span>
+                  <span className="font-mono-num text-[#fde047]">{hud.ferry.crossingTimeLeft}s</span>
+                </div>
+                <div className="h-1.5 w-64 overflow-hidden rounded-full bg-white/15">
+                  <div
+                    className="h-full bg-[#38bdf8] transition-[width] duration-150"
+                    style={{ width: `${Math.round(hud.ferry.crossingProgress * 100)}%` }}
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={onSkipFerry}
+                  className="text-[11px] font-semibold text-[#7dd3fc] hover:text-white cursor-pointer"
+                >
+                  [Space] Bỏ qua chuyến đi
+                </button>
+              </div>
+            )}
+            {hud.ferry && !hud.ferry.onFerry && hud.ferry.nearBooth === 'none' && hud.ferry.phase === 'crossing' && (
+              <div className="rounded-lg border border-white/15 bg-[#061826]/88 px-3 py-1.5 text-[11px] font-medium text-[#bae6fd]">
+                Phà Bình Khánh đang qua sông · Cập bến sau {hud.ferry.crossingTimeLeft}s
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1087,6 +1315,14 @@ export function GameHUD({
               </button>
               <button
                 type="button"
+                onClick={onSaveGame}
+                className="flex w-full items-center justify-center gap-2 rounded-lg border border-[#4ade80]/50 bg-[#0e2017] py-2.5 text-sm font-semibold text-[#4ade80] hover:bg-[#143022] cursor-pointer"
+              >
+                <Save className="h-4 w-4" />
+                <span>Lưu Game</span>
+              </button>
+              <button
+                type="button"
                 onClick={onOpenSettings}
                 className="flex w-full items-center justify-center gap-2 rounded-lg border border-white/20 bg-white/10 py-2.5 text-sm font-medium text-white hover:bg-white/15 cursor-pointer"
               >
@@ -1100,6 +1336,14 @@ export function GameHUD({
               >
                 <RotateCcw className="h-4 w-4" />
                 <span>Về Quận 1</span>
+              </button>
+              <button
+                type="button"
+                onClick={onReturnLobby}
+                className="flex w-full items-center justify-center gap-2 rounded-lg border border-[#ff5a7a]/35 bg-[#24101a] py-2.5 text-sm font-medium text-[#ff9bb0] hover:bg-[#311624] cursor-pointer"
+              >
+                <LogOut className="h-4 w-4" />
+                <span>Quay Về Sảnh Chờ</span>
               </button>
             </div>
           </div>
