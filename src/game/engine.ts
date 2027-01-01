@@ -6,11 +6,23 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { ViceAudioEngine } from './audio';
 import { BarrelEntity, buildViceCity, BuiltCity, ROAD_COORDS, StoreSpot } from './city';
 import {
+  BEACH_304_PLAZA_Z,
   BEACH_304_POS,
+  BEACH_304_SEAWALL_Z,
+  CAN_GIO_END_Z,
   CAN_GIO_START_Z,
+  FERRY_BK_BOOTH_Z,
+  FERRY_BK_WAIT_MAX_Z,
+  FERRY_BK_WAIT_MIN_Z,
+  FERRY_CAPACITY,
   FERRY_DECK_LENGTH,
   FERRY_DECK_WIDTH,
   FERRY_DECK_Y,
+  FERRY_EXIT_BK_Z,
+  FERRY_EXIT_NHABE_Z,
+  FERRY_NHABE_BOOTH_Z,
+  FERRY_NHABE_WAIT_MAX_Z,
+  FERRY_NHABE_WAIT_MIN_Z,
   FERRY_Z_BINHKHANH,
   FERRY_Z_NHABE,
   FerryTerminalRefs,
@@ -151,6 +163,7 @@ interface VehicleEntity {
   ferryDock?: 'nhabe' | 'binhkhanh';
   ferryExitTargetZ?: number;
   highwayRoute?: { minZ: number; maxZ: number; laneX: number; dir: 1 | -1; cruiseSpeed: number };
+  playerOwned?: boolean;
 }
 
 interface EjectedDriverEntity {
@@ -577,10 +590,11 @@ export class ViceGameEngine {
   private ferryPhase: 'unloading' | 'boarding' | 'closing' | 'crossing' = 'boarding';
   private ferryDock: 'nhabe' | 'binhkhanh' = 'nhabe';
   private ferryTargetDock: 'nhabe' | 'binhkhanh' = 'binhkhanh';
-  private ferryTimer = 26;
+  private ferryTimer = 15;
   private ferryCrossingElapsed = 0;
   private ferryCrossingDuration = 20;
   private ferryWaitCycleTimer = 30;
+  private ferryNpcSpawnTimer = 0;
   private ferryPrevZ = FERRY_Z_NHABE;
   private ferryPlayerLocked = false;
   private ferryChugTimer = 0;
@@ -680,6 +694,7 @@ export class ViceGameEngine {
   private pendingExplosions: Array<{ x: number; z: number; delay: number }> = [];
   private flashLight!: THREE.PointLight;
   private flashLightTimer = 0;
+  private worldPosCache = new WeakMap<THREE.Object3D, [number, number]>();
   private hitstopTimer = 0;
   private damageFlash = 0;
   private explosionFovKick = 0;
@@ -792,14 +807,14 @@ export class ViceGameEngine {
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(62, width / height, 0.5, 1200);
+    this.camera = new THREE.PerspectiveCamera(62, width / height, 0.5, 900);
 
     // GPU-only selective UnrealBloom post-processing (crisp neon/sun gleams without washing out mattes)
     if (!this.isSoftwareGl) {
       this.composer = new EffectComposer(this.renderer);
       this.composer.addPass(new RenderPass(this.scene, this.camera));
       this.bloomPass = new UnrealBloomPass(
-        new THREE.Vector2(Math.floor(width / 2), Math.floor(height / 2)),
+        new THREE.Vector2(Math.floor(width / 3), Math.floor(height / 3)),
         0.26,
         0.4,
         1.18
@@ -839,7 +854,7 @@ export class ViceGameEngine {
 
     this.sharedScorchGeo.rotateX(-Math.PI / 2);
     this.flashLight = new THREE.PointLight(0xff8c2b, 0, 58, 1.4);
-    this.flashLight.visible = false;
+    this.flashLight.visible = true;
     this.scene.add(this.flashLight);
 
     this.skyMesh = new THREE.Mesh(
@@ -982,7 +997,7 @@ export class ViceGameEngine {
 
     // Real 3D Flashlight SpotLight controlled via Smartphone (Key M)
     this.flashlightLight = new THREE.SpotLight(0xfff4d6, 0, 42, Math.PI / 5.2, 0.45, 1.3);
-    this.flashlightLight.visible = false;
+    this.flashlightLight.visible = true;
     this.flashlightTarget = new THREE.Object3D();
     this.scene.add(this.flashlightLight);
     this.scene.add(this.flashlightTarget);
@@ -2247,7 +2262,6 @@ export class ViceGameEngine {
           this.flashLight.color.setHex(0xcbe8ff);
           this.flashLight.position.set(cx + (Math.random() - 0.5) * 40, 32, cz + (Math.random() - 0.5) * 40);
           this.flashLight.intensity = 160;
-          this.flashLight.visible = true;
           this.flashLightTimer = 0.18;
         }
       }
@@ -2598,7 +2612,10 @@ export class ViceGameEngine {
         // Safety: if saved mid-river on Sông Soài Rạp, land cleanly on nearest ferry terminal
         if (this.playerZ > RIVER_SR_NORTH_Z - 1 && this.playerZ < RIVER_SR_SOUTH_Z + 1) {
           this.playerX = LANE_BIKE_X;
-          this.playerZ = Math.abs(this.playerZ - RIVER_SR_NORTH_Z) < Math.abs(this.playerZ - RIVER_SR_SOUTH_Z) ? 470 : 642;
+          this.playerZ =
+            Math.abs(this.playerZ - RIVER_SR_NORTH_Z) < Math.abs(this.playerZ - RIVER_SR_SOUTH_Z)
+              ? FERRY_NHABE_WAIT_MAX_Z - 6
+              : FERRY_BK_WAIT_MIN_Z + 6;
           this.playerY = 0.08;
         }
         this.ferryPlayerLocked = false;
@@ -3444,7 +3461,6 @@ export class ViceGameEngine {
 
   public toggleFlashlight(): void {
     this.flashlightOn = !this.flashlightOn;
-    this.flashlightLight.visible = this.flashlightOn;
     this.flashlightLight.intensity = this.flashlightOn ? 95 : 0;
     this.showToast(this.flashlightOn ? 'Đã bật đèn pin' : 'Đã tắt đèn pin', '', 'info');
     this.emitHud();
@@ -4826,9 +4842,19 @@ export class ViceGameEngine {
 
         if (p >= 1) {
           if (this.playerRig.torsoGroup) this.playerRig.torsoGroup.rotation.set(0, 0, 0);
+          if (v.driverRig) {
+            v.driverRig.group.removeFromParent();
+            v.driverRig = undefined;
+          }
           v.driverAlive = false;
           v.driverDeadSwerve = 0;
           v.isParked = false;
+          v.playerOwned = true;
+          v.highwayRoute = undefined;
+          v.ferryRole = undefined;
+          v.ferryDock = undefined;
+          v.ferryExitTargetZ = undefined;
+          v.ferryLocked = false;
           this.isSwimming = false;
           this.waterFlooded = false;
           this.floodedToastShown = false;
@@ -4885,6 +4911,19 @@ export class ViceGameEngine {
 
         // Dismount player right at the open doorway seat so they visibly step out!
         this.playerVehicle = null;
+        v.playerOwned = true;
+        v.highwayRoute = undefined;
+        v.ferryRole = undefined;
+        v.ferryDock = undefined;
+        v.ferryExitTargetZ = undefined;
+        v.isParked = true;
+        v.speed = 0;
+        v.lateralVel = 0;
+        const ferryZNow = this.city.expansion.ferry.z;
+        v.ferryLocked =
+          Math.abs(v.x) <= FERRY_DECK_WIDTH / 2 - 0.1 &&
+          Math.abs(v.z - ferryZNow) <= FERRY_DECK_LENGTH / 2 + 0.6 &&
+          v.y >= FERRY_DECK_Y - 0.7;
         this.dismountCharacter(this.playerRig, seatWorldX, seatWorldY, seatWorldZ, v.heading, false);
         if (v.rig.passengerSeat && this.partnerRig.group.visible) {
           const [pxStart, pzStart] = this.getDoorWorldPoint(v, 1, -VEHICLE_SPECS[v.type].width * 0.5 + Math.abs(v.rig.passengerSeat.x), 0);
@@ -4950,6 +4989,16 @@ export class ViceGameEngine {
           this.playerRig.weaponMesh.visible = true;
         }
         v.isParked = true;
+        v.speed = 0;
+        v.lateralVel = 0;
+        const ferryZEnd = this.city.expansion.ferry.z;
+        if (
+          Math.abs(v.x) <= FERRY_DECK_WIDTH / 2 - 0.1 &&
+          Math.abs(v.z - ferryZEnd) <= FERRY_DECK_LENGTH / 2 + 0.6 &&
+          v.y >= FERRY_DECK_Y - 0.7
+        ) {
+          v.ferryLocked = true;
+        }
         if (a.hasDoors) {
           a.phase = 'exiting_close';
           a.timer = 0;
@@ -5070,7 +5119,7 @@ export class ViceGameEngine {
 
         // Immediately brake & hold the targeted AI vehicle so moving traffic never escapes mid-hijack!
         near.aiHijackHold = true;
-        near.speed *= 0.12;
+        near.speed = 0;
         near.lateralVel = 0;
 
         this.vehicleAnim = {
@@ -5320,6 +5369,7 @@ export class ViceGameEngine {
         const dx = nx - b.x;
         const dz = nz - b.z;
         const minR = radius + 0.52;
+        if (Math.abs(dx) > minR || Math.abs(dz) > minR) continue;
         const dSq = dx * dx + dz * dz;
         if (dSq < minR * minR) {
           hit = true;
@@ -5342,6 +5392,8 @@ export class ViceGameEngine {
           if (!rb.intact) continue;
           const dx = nx - rb.x;
           const dz = nz - rb.z;
+          const broadR = 3.6 + radius;
+          if (Math.abs(dx) > broadR || Math.abs(dz) > broadR) continue;
           const cosR = Math.cos(-rb.rotY);
           const sinR = Math.sin(-rb.rotY);
           const lx = dx * cosR - dz * sinR;
@@ -5368,15 +5420,15 @@ export class ViceGameEngine {
     }
 
     if (allowOcean) {
-      if (nx < -265) { nx = -265; hit = true; }
-      if (nx > 460) { nx = 460; hit = true; }
+      if (nx < -420) { nx = -420; hit = true; }
+      if (nx > 480) { nx = 480; hit = true; }
       if (nz < -320) { nz = -320; hit = true; }
-      if (nz > 320) { nz = 320; hit = true; }
+      if (nz > CAN_GIO_END_Z + 180) { nz = CAN_GIO_END_Z + 180; hit = true; }
     } else {
       if (nx < -194) { nx = -194; hit = true; }
-      if (nx > 154) { nx = 154; hit = true; }
+      if (nx > 410) { nx = 410; hit = true; }
       if (nz < -186) { nz = -186; hit = true; }
-      if (nz > 186) { nz = 186; hit = true; }
+      if (nz > CAN_GIO_END_Z) { nz = CAN_GIO_END_Z; hit = true; }
     }
     return { x: nx, z: nz, hit, hitBarrel };
   }
@@ -5392,6 +5444,7 @@ export class ViceGameEngine {
     let nz = z;
     for (const v of this.vehicles) {
       if (v.destroyed) continue;
+      if (Math.abs(nx - v.x) > 9.5 || Math.abs(nz - v.z) > 9.5) continue;
       if (Math.abs(v.y - y) > 2.5) continue;
       const spec = VEHICLE_SPECS[v.type];
       const capR = isTwoWheelerType(v.type) ? 0.56 : spec.width * 0.5;
@@ -5473,7 +5526,7 @@ export class ViceGameEngine {
     scaleRate = 0.6,
     spark = false
   ): void {
-    if (this.particles.length > 72) return;
+    if (this.particles.length >= 80) return;
     let mesh = this.particlePool.pop();
     if (!mesh) {
       const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85 });
@@ -5532,6 +5585,7 @@ export class ViceGameEngine {
   }
 
   private spawnTracer(from: THREE.Vector3, to: THREE.Vector3, color = 0xffe48a): void {
+    if (this.tracers.length >= 28) return;
     let line = this.tracerPool.pop();
     if (!line) {
       const geo = new THREE.BufferGeometry();
@@ -5619,7 +5673,6 @@ export class ViceGameEngine {
       this.flashLight.color.setHex(0xff8e2b);
       this.flashLight.position.set(x, 3.2, z);
       this.flashLight.intensity = 150 * distScale;
-      this.flashLight.visible = true;
       this.flashLightTimer = 0.24;
     }
 
@@ -7128,7 +7181,7 @@ export class ViceGameEngine {
       }
     }
 
-    const ground = this.city.getGroundHeight(this.playerX, this.playerZ);
+    const ground = this.city.getGroundHeight(this.playerX, this.playerZ, this.playerY);
     const waterY = this.city.getWaterSurfaceY(this.playerX, this.playerZ, this.elapsed);
     const onBridgeWalk = this.city.isOnBridge(this.playerX, this.playerZ) && this.playerY >= -0.25 && !this.isSwimming;
     const waterDepth = !onBridgeWalk && this.city.isWater(this.playerX, this.playerZ) ? waterY - ground.y : 0;
@@ -7488,8 +7541,8 @@ export class ViceGameEngine {
           this.cameraShake = Math.max(this.cameraShake, Math.min(0.32, Math.abs(v.speed) / 95));
           v.speed *= -0.25;
         }
-        v.x = THREE.MathUtils.clamp(boatRes.x, -260, 455);
-        v.z = THREE.MathUtils.clamp(boatRes.z, -315, 315);
+        v.x = THREE.MathUtils.clamp(boatRes.x, -420, 480);
+        v.z = THREE.MathUtils.clamp(boatRes.z, -320, CAN_GIO_END_Z + 180);
       } else {
         v.speed *= 0.25;
         v.lateralVel = 0;
@@ -7703,26 +7756,29 @@ export class ViceGameEngine {
       const isPlayerCar = v === this.playerVehicle;
       v.nearMissCooldown = Math.max(0, v.nearMissCooldown - dt);
 
-      const wheelRot = (v.speed / 0.38) * dt;
-      for (const w of v.rig.wheels) w.rotation.x -= wheelRot;
-      for (const p of v.rig.frontSteerPivots) p.rotation.y = v.steerAngle;
-      if (v.rig.steeringWheel) v.rig.steeringWheel.rotation.z = -v.steerAngle * 2.2;
+      const nearPlayerRig = isPlayerCar || (Math.abs(v.x - px) < 110 && Math.abs(v.z - pz) < 110);
+      if (nearPlayerRig) {
+        const wheelRot = (v.speed / 0.38) * dt;
+        for (const w of v.rig.wheels) w.rotation.x -= wheelRot;
+        for (const p of v.rig.frontSteerPivots) p.rotation.y = v.steerAngle;
+        if (v.rig.steeringWheel) v.rig.steeringWheel.rotation.z = -v.steerAngle * 2.2;
 
-      // Subtle steering feedback animation for visible LIVE driver, or LOCK slumped pose when shot!
-      if (v.driverSlumped && v.driverRig && !isTwoWheelerType(v.type)) {
-        const dr = v.driverRig;
-        const sw = v.driverDeadSwerve ?? 0.5;
-        if (dr.torsoGroup) dr.torsoGroup.rotation.set(1.12, 0, sw * 0.72);
-        if (dr.headGroup) dr.headGroup.rotation.set(0.75, 0, sw * 0.55);
-        dr.leftArm.rotation.set(-0.35, 0, 0.55);
-        dr.rightArm.rotation.set(-0.35, 0, -0.55);
-      } else {
-        const activeDriver = isPlayerCar ? this.playerRig : v.driverAlive !== false ? v.driverRig : undefined;
-        if (activeDriver) {
-          activeDriver.leftArm.rotation.z = (isTwoWheelerType(v.type) ? 0.14 : 0.18) - v.steerAngle * 0.45;
-          activeDriver.rightArm.rotation.z = (isTwoWheelerType(v.type) ? -0.14 : -0.18) - v.steerAngle * 0.45;
-          if (activeDriver.headGroup) {
-            activeDriver.headGroup.rotation.y = THREE.MathUtils.clamp(v.steerAngle * 0.55, -0.35, 0.35);
+        // Subtle steering feedback animation for visible LIVE driver, or LOCK slumped pose when shot!
+        if (v.driverSlumped && v.driverRig && !isTwoWheelerType(v.type)) {
+          const dr = v.driverRig;
+          const sw = v.driverDeadSwerve ?? 0.5;
+          if (dr.torsoGroup) dr.torsoGroup.rotation.set(1.12, 0, sw * 0.72);
+          if (dr.headGroup) dr.headGroup.rotation.set(0.75, 0, sw * 0.55);
+          dr.leftArm.rotation.set(-0.35, 0, 0.55);
+          dr.rightArm.rotation.set(-0.35, 0, -0.55);
+        } else {
+          const activeDriver = isPlayerCar ? this.playerRig : v.driverAlive !== false ? v.driverRig : undefined;
+          if (activeDriver) {
+            activeDriver.leftArm.rotation.z = (isTwoWheelerType(v.type) ? 0.14 : 0.18) - v.steerAngle * 0.45;
+            activeDriver.rightArm.rotation.z = (isTwoWheelerType(v.type) ? -0.14 : -0.18) - v.steerAngle * 0.45;
+            if (activeDriver.headGroup) {
+              activeDriver.headGroup.rotation.y = THREE.MathUtils.clamp(v.steerAngle * 0.55, -0.35, 0.35);
+            }
           }
         }
       }
@@ -7776,8 +7832,14 @@ export class ViceGameEngine {
         }
       }
 
-      // Damaged vehicle hood smoke -> black smoke -> engine fire warning (GTA 6 style!)
-      if (!v.destroyed && v.health < v.maxHealth * 0.48 && Math.random() < (v.health < v.maxHealth * 0.25 ? 0.55 : 0.24)) {
+      // Damaged vehicle hood smoke -> black smoke -> engine fire warning (skip far off-screen vehicles)
+      if (
+        !v.destroyed &&
+        v.health < v.maxHealth * 0.48 &&
+        Math.abs(v.x - px) < 90 &&
+        Math.abs(v.z - pz) < 90 &&
+        Math.random() < (v.health < v.maxHealth * 0.25 ? 0.55 : 0.24)
+      ) {
         const fwdX = -Math.sin(v.heading);
         const fwdZ = -Math.cos(v.heading);
         const severe = v.health < v.maxHealth * 0.25;
@@ -7796,15 +7858,26 @@ export class ViceGameEngine {
       }
 
       if (!isPlayerCar && !v.destroyed) {
+        // Keep hijacked / parked / player-owned vehicles completely stopped (never resume highway or ferry AI!)
+        if (v.aiHijackHold || v.isParked || v.playerOwned) {
+          v.speed = THREE.MathUtils.damp(v.speed, 0, 10, dt);
+          v.steerAngle = THREE.MathUtils.damp(v.steerAngle, 0, 6, dt);
+          v.rig.group.position.set(v.x, v.y, v.z);
+          v.rig.group.rotation.y = v.heading;
+          continue;
+        }
         if (v.ferryLocked || v.ferryRole) {
           v.rig.group.position.set(v.x, v.y, v.z);
           v.rig.group.rotation.y = v.heading;
           continue;
         }
         if (v.highwayRoute) {
-          this.updateHighwayVehicle(v, dt);
-          v.rig.group.position.set(v.x, v.y, v.z);
-          v.rig.group.rotation.y = v.heading;
+          const skipVisual = Math.abs(v.z - pz) > 190;
+          this.updateHighwayVehicle(v, dt, skipVisual);
+          if (!skipVisual) {
+            v.rig.group.position.set(v.x, v.y, v.z);
+            v.rig.group.rotation.y = v.heading;
+          }
           continue;
         }
         const isBoat = isWatercraftType(v.type);
@@ -8297,16 +8370,18 @@ export class ViceGameEngine {
       }
     }
 
-    // AI-vs-AI vehicle separation so traffic & police never clip through each other
+    // AI-vs-AI vehicle separation so traffic & police never clip through each other (near player only)
     for (let i = 0; i < this.vehicles.length; i++) {
       const a = this.vehicles[i];
-      if (a.destroyed || a === this.playerVehicle || isWatercraftType(a.type)) continue;
+      if (a.destroyed || a === this.playerVehicle || isWatercraftType(a.type) || a.ferryLocked || a.ferryRole) continue;
+      if (Math.abs(a.x - px) > 125 || Math.abs(a.z - pz) > 125) continue;
       for (let j = i + 1; j < this.vehicles.length; j++) {
         const b = this.vehicles[j];
-        if (b.destroyed || b === this.playerVehicle || isWatercraftType(b.type)) continue;
+        if (b.destroyed || b === this.playerVehicle || isWatercraftType(b.type) || b.ferryLocked || b.ferryRole) continue;
         if (Math.abs(a.y - b.y) > 2.5) continue;
         const dx = a.x - b.x;
         const dz = a.z - b.z;
+        if (Math.abs(dx) > 8 || Math.abs(dz) > 8) continue;
         const minD = (VEHICLE_SPECS[a.type].width + VEHICLE_SPECS[b.type].width) * 0.56 + 0.85;
         const dSq = dx * dx + dz * dz;
         if (dSq < minD * minD && dSq > 0.0001) {
@@ -8316,8 +8391,11 @@ export class ViceGameEngine {
           const nz = dz / d;
           const ra = this.resolveVehicleWorldCollision(a.x + nx * push, a.z + nz * push, a.heading, VEHICLE_SPECS[a.type], false, a.y);
           const rb = this.resolveVehicleWorldCollision(b.x - nx * push, b.z - nz * push, b.heading, VEHICLE_SPECS[b.type], false, b.y);
-          a.x = ra.x; a.z = ra.z;
-          b.x = rb.x; b.z = rb.z;
+          // Keep highway vehicles on asphalt lanes so they are never shoved onto grass
+          a.x = a.highwayRoute ? THREE.MathUtils.clamp(ra.x, -6.2, 6.2) : ra.x;
+          a.z = ra.z;
+          b.x = b.highwayRoute ? THREE.MathUtils.clamp(rb.x, -6.2, 6.2) : rb.x;
+          b.z = rb.z;
           a.rig.group.position.set(a.x, a.y, a.z);
           b.rig.group.position.set(b.x, b.y, b.z);
           a.speed *= 0.82;
@@ -8678,10 +8756,17 @@ export class ViceGameEngine {
         continue;
       }
 
-      if (this.playerVehicle && Math.abs(this.playerVehicle.y - (p.baseY ?? 0.12)) < 2.5) {
-        const dpx = p.x - px;
-        const dpz = p.z - pz;
-        const pedDist = Math.hypot(dpx, dpz);
+      const dpx = p.x - px;
+      const dpz = p.z - pz;
+      const distSq = dpx * dpx + dpz * dpz;
+
+      // Lightweight distance LOD: skip collision & limb animation for faraway ambient citizens (> 72m)
+      if (!p.isEnemy && !p.isCop && p.personality !== 'thief' && distSq > 72 * 72) {
+        continue;
+      }
+
+      if (this.playerVehicle && distSq < 6.25 && Math.abs(this.playerVehicle.y - (p.baseY ?? 0.12)) < 2.5) {
+        const pedDist = Math.sqrt(distSq);
         if (playerSpd > 8 && pedDist < 2.4) {
           this.eliminatePed(p);
           this.audio.playCrash(0.4);
@@ -8699,12 +8784,10 @@ export class ViceGameEngine {
           p.x = nudged.x;
           p.z = nudged.z;
         }
-      } else if (!this.playerVehicle) {
+      } else if (!this.playerVehicle && distSq < 0.82 * 0.82) {
         // Gentle shoulder separation so on-foot player doesn't walk straight through NPCs
-        const dpx = p.x - px;
-        const dpz = p.z - pz;
-        const pedDist = Math.hypot(dpx, dpz);
-        if (pedDist < 0.82 && pedDist > 0.01) {
+        const pedDist = Math.sqrt(distSq);
+        if (pedDist > 0.01) {
           const push = (0.82 - pedDist) * 0.5;
           const nudged = this.resolveBuildingCollision(
             p.x + (dpx / pedDist) * push,
@@ -8716,12 +8799,6 @@ export class ViceGameEngine {
           p.x = nudged.x;
           p.z = nudged.z;
         }
-      }
-
-      // Lightweight distance LOD: skip limb animation & pose work for faraway ambient citizens (> 72m)
-      const distSq = (p.x - px) * (p.x - px) + (p.z - pz) * (p.z - pz);
-      if (!p.isEnemy && !p.isCop && p.personality !== 'thief' && distSq > 72 * 72) {
-        continue;
       }
 
       // Reset pose offsets cleanly before personality animation
@@ -9455,8 +9532,13 @@ export class ViceGameEngine {
     const ppx = this.playerVehicle ? this.playerVehicle.x : this.playerX;
     const ppz = this.playerVehicle ? this.playerVehicle.z : this.playerZ;
     for (const p of this.city.palmCrowns) {
-      p.crown.getWorldPosition(_vec3);
-      if ((_vec3.x - ppx) * (_vec3.x - ppx) + (_vec3.z - ppz) * (_vec3.z - ppz) > 115 * 115) continue;
+      let cached = this.worldPosCache.get(p.crown);
+      if (!cached) {
+        p.crown.getWorldPosition(_vec3);
+        cached = [_vec3.x, _vec3.z];
+        this.worldPosCache.set(p.crown, cached);
+      }
+      if ((cached[0] - ppx) * (cached[0] - ppx) + (cached[1] - ppz) * (cached[1] - ppz) > 115 * 115) continue;
       p.crown.rotation.z = Math.sin(this.elapsed * 1.15 + p.phase) * 0.055;
       p.crown.rotation.x = Math.cos(this.elapsed * 0.85 + p.phase) * 0.035;
     }
@@ -9490,8 +9572,13 @@ export class ViceGameEngine {
       const fpx = this.playerVehicle ? this.playerVehicle.x : this.playerX;
       const fpz = this.playerVehicle ? this.playerVehicle.z : this.playerZ;
       for (const f of this.city.flags) {
-        f.mesh.getWorldPosition(_vec3);
-        if ((_vec3.x - fpx) * (_vec3.x - fpx) + (_vec3.z - fpz) * (_vec3.z - fpz) > 135 * 135) continue;
+        let cached = this.worldPosCache.get(f.mesh);
+        if (!cached) {
+          f.mesh.getWorldPosition(_vec3);
+          cached = [_vec3.x, _vec3.z];
+          this.worldPosCache.set(f.mesh, cached);
+        }
+        if ((cached[0] - fpx) * (cached[0] - fpx) + (cached[1] - fpz) * (cached[1] - fpz) > 135 * 135) continue;
         const posAttr = f.mesh.geometry.attributes.position as THREE.BufferAttribute;
         const arr = posAttr.array as Float32Array;
         const base = f.basePositions;
@@ -9679,7 +9766,14 @@ export class ViceGameEngine {
     return v;
   }
 
-  // --- Southern Expansion: Container Trucks, Binh Khanh Ferry 5-State Machine & Monkey AI ---
+  private canSpawnVehicleAt(x: number, z: number, minDist = 6.0): boolean {
+    for (const v of this.vehicles) {
+      if (v.destroyed) continue;
+      if (Math.hypot(v.x - x, v.z - z) < minDist) return false;
+    }
+    return true;
+  }
+
   private spawnExpansionTrafficAndQueues(
     addPed: (
       personality: PedPersonality,
@@ -9688,15 +9782,14 @@ export class ViceGameEngine {
       opts?: { baseY?: number; heading?: number; shirt?: number; pants?: number; speed?: number }
     ) => void
   ): void {
-    // Heavy container trucks patrolling Huỳnh Tấn Phát (2-way)
+    // Heavy container trucks patrolling Huỳnh Tấn Phát asphalt ONLY (Vietnam right-hand traffic: South +Z = -4.5, North -Z = +4.5)
     const contColors = [0xb91c1c, 0x1d4ed8, 0x0f766e, 0xd97706];
     const truckDefs: Array<{ z: number; laneX: number; dir: 1 | -1; color: number }> = [
-      { z: 235, laneX: 4.5, dir: 1, color: contColors[0] },
-      { z: 325, laneX: 4.5, dir: 1, color: contColors[1] },
-      { z: 390, laneX: -4.5, dir: -1, color: contColors[2] },
-      { z: 290, laneX: -4.5, dir: -1, color: contColors[3] },
+      { z: 222, laneX: -5.2, dir: 1, color: contColors[0] },
+      { z: 264, laneX: 5.2, dir: -1, color: contColors[1] },
     ];
     for (const td of truckDefs) {
+      if (!this.canSpawnVehicleAt(td.laneX, td.z, 12)) continue;
       const v = this.spawnVehicle('truck', td.laneX, td.z, td.dir === 1 ? Math.PI : 0, 0xf1f5f9, false);
       // Composite steel chassis + colored shipping container trailer behind cab
       const trailer = new THREE.Group();
@@ -9716,30 +9809,31 @@ export class ViceGameEngine {
       this.assignNpcDriver(v, { shirt: 0x0f766e, pants: 0x1e293b });
     }
 
-    // Scenic Cần Giờ traffic cruising Đường Rừng Sác
+    // Scenic Cần Giờ traffic cruising Đường Rừng Sác (Vietnam right-hand traffic)
     const cgCars: Array<[VehicleType, number, number, 1 | -1, number]> = [
-      ['convertible', 3.8, 745, 1, 0x0284c7],
-      ['scooter', 4.6, 865, 1, 0xef4444],
-      ['muscle', -3.8, 950, -1, 0xf59e0b],
-      ['bike', -4.6, 775, -1, 0x10b981],
+      ['convertible', -3.8, CAN_GIO_START_Z + 55, 1, 0x0284c7],
+      ['scooter', -4.8, CAN_GIO_START_Z + 150, 1, 0xef4444],
+      ['muscle', 3.8, BEACH_304_PLAZA_Z - 48, -1, 0xf59e0b],
+      ['bike', 4.8, CAN_GIO_START_Z + 115, -1, 0x10b981],
     ];
     for (const [ct, lx, cz, dir, col] of cgCars) {
+      if (!this.canSpawnVehicleAt(lx, cz, 9)) continue;
       const cv = this.spawnVehicle(ct, lx, cz, dir === 1 ? Math.PI : 0, col, false);
-      cv.highwayRoute = { minZ: CAN_GIO_START_Z + 10, maxZ: 992, laneX: lx, dir, cruiseSpeed: ct === 'scooter' ? 11.5 : 14 };
+      cv.highwayRoute = { minZ: CAN_GIO_START_Z + 10, maxZ: BEACH_304_PLAZA_Z - 16, laneX: lx, dir, cruiseSpeed: ct === 'scooter' ? 11.5 : 14 };
       this.assignNpcDriver(cv);
     }
 
     // Waiting pedestrians at both ferry terminals & Cần Giờ landmarks
-    for (const wz of [458, 466, 474, 480]) {
+    for (const wz of [FERRY_NHABE_WAIT_MIN_Z + 6, FERRY_NHABE_WAIT_MIN_Z + 14, FERRY_NHABE_WAIT_MIN_Z + 22, FERRY_NHABE_WAIT_MIN_Z + 28]) {
       addPed('chatter', -16.8, wz, { baseY: 0.08, heading: Math.PI / 2, speed: 0.08 });
     }
-    for (const wz of [630, 640, 648]) {
+    for (const wz of [FERRY_BK_WAIT_MIN_Z + 8, FERRY_BK_WAIT_MIN_Z + 18, FERRY_BK_WAIT_MIN_Z + 26]) {
       addPed('chatter', -16.8, wz, { baseY: 0.08, heading: Math.PI / 2, speed: 0.08 });
     }
     addPed('phone', MEMORIAL_POS.x - 5, MEMORIAL_POS.z + 5, { baseY: 0.14, heading: 0.6, speed: 0.6 });
     addPed('chatter', MEMORIAL_POS.x + 2, MEMORIAL_POS.z + 8, { baseY: 0.14, heading: 2.3, speed: 0.4 });
-    addPed('chatter', BEACH_304_POS.x - 26, 1012, { baseY: 0.08, heading: 3.1, speed: 0.5 });
-    addPed('selfie', BEACH_304_POS.x + 12, 1019, { baseY: 0.14, heading: 3.14, speed: 0.2 });
+    addPed('chatter', BEACH_304_POS.x - 26, BEACH_304_SEAWALL_Z - 10, { baseY: 0.08, heading: 3.1, speed: 0.5 });
+    addPed('selfie', BEACH_304_POS.x + 12, BEACH_304_SEAWALL_Z - 3, { baseY: 0.14, heading: 3.14, speed: 0.2 });
 
     // Spawn initial NPC motorbike + car queues on BOTH ferry terminals
     this.populateFerryQueue('nhabe');
@@ -9748,45 +9842,136 @@ export class ViceGameEngine {
 
   private populateFerryQueue(dock: 'nhabe' | 'binhkhanh'): void {
     const isNorth = dock === 'nhabe';
-    const existing = this.vehicles.filter((v) => v.ferryDock === dock && (v.ferryRole === 'queued_bike' || v.ferryRole === 'queued_car'));
-    if (existing.length >= 3) return;
+    const dockZ = isNorth ? FERRY_NHABE_BOOTH_Z : FERRY_BK_BOOTH_Z;
+    const pz = this.playerVehicle ? this.playerVehicle.z : this.playerZ;
+    // Do not spawn extra ferry vehicles while playing far away in District 1 or near global cap
+    if (this.phase === 'playing' && Math.abs(pz - dockZ) > 260) return;
+    if (this.vehicles.length >= 75) return;
+
+    const existing = this.vehicles.filter(
+      (v) =>
+        !v.destroyed &&
+        v !== this.playerVehicle &&
+        (v.ferryDock === dock && (v.ferryRole === 'queued_bike' || v.ferryRole === 'queued_car') || v.ferryRole === 'on_ferry')
+    );
+    if (existing.length >= 5) return;
+
     const head = isNorth ? Math.PI : 0;
-    const bikes: VehicleType[] = ['scooter', 'bike'];
-    for (let i = 0; i < 2; i++) {
-      const bz = isNorth ? 482 - i * 6.5 : 630 + i * 6.5;
-      if (this.vehicles.some((v) => Math.hypot(v.x - LANE_BIKE_X, v.z - bz) < 3.5)) continue;
-      const bv = this.spawnVehicle(bikes[i % bikes.length], LANE_BIKE_X, bz, head, i === 0 ? 0xe11d48 : 0x0ea5e9, false);
+    const bikeTypes: VehicleType[] = ['scooter', 'bike', 'sportbike'];
+    const bikeColors = [0xe11d48, 0x0ea5e9, 0x10b981, 0xf97316, 0x8b5cf6, 0xfacc15, 0xf8fafc, 0x14b8a6];
+    const carPool: VehicleType[] = ['suv', 'taxi', 'convertible', 'muscle', 'supercar', 'suv', 'taxi', 'truck'];
+    const carColors = [0xf59e0b, 0x1e40af, 0xe2e8f0, 0xdc2626, 0x059669, 0x0f172a, 0x0284c7, 0x7c3aed, 0x64748b];
+    const pick = <T,>(arr: T[]) => arr[Math.floor(Math.random() * arr.length)];
+    let totalQueued = existing.length;
+    for (let i = 0; i < 3 && totalQueued < 5; i++) {
+      const bz = isNorth ? FERRY_NHABE_WAIT_MAX_Z - 4 - i * 7.2 : FERRY_BK_WAIT_MIN_Z + 4 + i * 7.2;
+      if (!this.canSpawnVehicleAt(LANE_BIKE_X, bz, 4.8)) continue;
+      const bv = this.spawnVehicle(pick(bikeTypes), LANE_BIKE_X, bz, head, pick(bikeColors), false);
       bv.ferryRole = 'queued_bike';
       bv.ferryDock = dock;
       bv.speed = 0;
       this.assignNpcDriver(bv);
+      totalQueued++;
     }
-    const carZ = isNorth ? 479 : 633;
-    if (!this.vehicles.some((v) => Math.hypot(v.x - LANE_CAR_X, v.z - carZ) < 5.0)) {
-      const cv = this.spawnVehicle(isNorth ? 'convertible' : 'muscle', LANE_CAR_X, carZ, head, isNorth ? 0xf59e0b : 0x1e40af, false);
+    for (let i = 0; i < 2 && totalQueued < 5; i++) {
+      const carZ = isNorth ? FERRY_NHABE_WAIT_MAX_Z - 7 - i * 10.5 : FERRY_BK_WAIT_MIN_Z + 7 + i * 10.5;
+      if (!this.canSpawnVehicleAt(LANE_CAR_X, carZ, 7.8)) continue;
+      const ct = pick(carPool);
+      const col = ct === 'taxi' ? 0xfacc15 : pick(carColors);
+      const cv = this.spawnVehicle(ct, LANE_CAR_X, carZ, head, col, false);
       cv.ferryRole = 'queued_car';
       cv.ferryDock = dock;
       cv.speed = 0;
       this.assignNpcDriver(cv);
+      totalQueued++;
     }
   }
 
-  private updateHighwayVehicle(v: VehicleEntity, dt: number): void {
+  private countVehiclesOnFerry(): number {
+    let count = 0;
+    for (const v of this.vehicles) {
+      if (v.destroyed) continue;
+      if (v.ferryRole === 'on_ferry' && v !== this.playerVehicle) count++;
+    }
+    if (this.playerVehicle && this.isPlayerOnFerry()) count++;
+    return Math.min(FERRY_CAPACITY, count);
+  }
+
+  public teleportToFerry(): void {
+    const isCar = Boolean(this.playerVehicle && !isTwoWheelerType(this.playerVehicle.type) && !isWatercraftType(this.playerVehicle.type));
+    const tx = isCar ? LANE_CAR_X : LANE_BIKE_X;
+    const tz = FERRY_NHABE_BOOTH_Z - 14;
+    const ty = this.city.getGroundHeight(tx, tz).y;
+    const heading = Math.PI; // facing South (+Z) straight toward booth & ferry
+    if (this.playerVehicle && !isWatercraftType(this.playerVehicle.type)) {
+      this.playerVehicle.x = tx;
+      this.playerVehicle.y = ty;
+      this.playerVehicle.z = tz;
+      this.playerVehicle.heading = heading;
+      this.playerVehicle.speed = 0;
+      this.playerVehicle.rig.group.position.set(tx, ty, tz);
+      this.playerVehicle.rig.group.rotation.y = heading;
+    } else {
+      if (this.playerVehicle && isWatercraftType(this.playerVehicle.type)) {
+        this.playerVehicle = null;
+      }
+      this.playerX = tx;
+      this.playerY = ty;
+      this.playerZ = tz;
+      this.playerHeading = heading;
+      this.playerRig.group.position.set(tx, ty, tz);
+      this.playerRig.group.rotation.y = heading;
+    }
+    this.partnerX = tx - 2.0;
+    this.partnerZ = tz - 1.5;
+    this.partnerRig.group.position.set(this.partnerX, ty, this.partnerZ);
+    this.ferryPlayerLocked = false;
+    this.cameraYaw = Math.PI; // look South toward ferry terminal
+    this.phoneOpen = false;
+    this.showToast(
+      'Đã đến Bến Phà Nhà Bè',
+      'Làn trái Xe máy (8.000đ) · Làn phải Ô tô (25.000đ) · [E] Mua vé',
+      'info'
+    );
+    this.emitHud();
+  }
+
+  private updateHighwayVehicle(v: VehicleEntity, dt: number, skipGround = false): void {
     const r = v.highwayRoute!;
     v.speed = THREE.MathUtils.damp(v.speed, r.cruiseSpeed, 2.5, dt);
     v.z += r.dir * v.speed * dt;
     v.x = THREE.MathUtils.damp(v.x, r.laneX, 4.0, dt);
     v.heading = r.dir === 1 ? Math.PI : 0;
-    v.y = this.city.getGroundHeight(v.x, v.z).y;
+    if (!skipGround) {
+      v.y = this.city.getGroundHeight(v.x, v.z).y;
+    }
     if (v.z >= r.maxZ) {
+      const nextLaneX = Math.abs(r.laneX);
+      const blocked = this.vehicles.some(
+        (o) => o !== v && !o.destroyed && Math.abs(o.x - nextLaneX) < 3.2 && Math.abs(o.z - (r.maxZ - 1)) < 11
+      );
+      if (blocked) {
+        v.z = r.maxZ;
+        v.speed = 0;
+        return;
+      }
       r.dir = -1;
-      r.laneX = -Math.abs(r.laneX);
+      r.laneX = nextLaneX; // North (-Z) right-hand lane = East (+X)
       v.z = r.maxZ - 1;
       v.x = r.laneX;
       v.heading = 0;
     } else if (v.z <= r.minZ) {
+      const nextLaneX = -Math.abs(r.laneX);
+      const blocked = this.vehicles.some(
+        (o) => o !== v && !o.destroyed && Math.abs(o.x - nextLaneX) < 3.2 && Math.abs(o.z - (r.minZ + 1)) < 11
+      );
+      if (blocked) {
+        v.z = r.minZ;
+        v.speed = 0;
+        return;
+      }
       r.dir = 1;
-      r.laneX = Math.abs(r.laneX);
+      r.laneX = nextLaneX; // South (+Z) right-hand lane = West (-X)
       v.z = r.minZ + 1;
       v.x = r.laneX;
       v.heading = Math.PI;
@@ -9829,8 +10014,8 @@ export class ViceGameEngine {
           lane,
           wrongLane,
           vehicleKind,
-          priceVnd: isCar ? '25.000đ' : '2.000đ',
-          priceUsd: isCar ? 25 : 2,
+          priceVnd: isCar ? '25.000đ' : '8.000đ',
+          priceUsd: isCar ? 25 : 8,
           paid,
         };
       }
@@ -9896,6 +10081,8 @@ export class ViceGameEngine {
 
   private applyFerryDeltaToLocked(deltaZ: number): void {
     if (Math.abs(deltaZ) < 0.0001) return;
+    const ferryZ = this.city.expansion.ferry.z;
+    const prevFerryZ = ferryZ - deltaZ;
     // Rigid deck parenting: move player (on-foot or vehicle) by exact ferry displacement
     if (this.ferryPlayerLocked || this.isPlayerOnFerry()) {
       if (this.playerVehicle) {
@@ -9904,7 +10091,7 @@ export class ViceGameEngine {
         this.playerVehicle.rig.group.position.set(this.playerVehicle.x, this.playerVehicle.y, this.playerVehicle.z);
       } else {
         this.playerZ += deltaZ;
-        this.playerY = FERRY_DECK_Y;
+        if (this.playerY < FERRY_DECK_Y) this.playerY = FERRY_DECK_Y;
         this.playerRig.group.position.set(this.playerX, this.playerY, this.playerZ);
       }
       // Keep camera & partner seamlessly attached to the moving ferry deck
@@ -9912,8 +10099,16 @@ export class ViceGameEngine {
       this.partnerRig.group.position.y = FERRY_DECK_Y;
     }
     for (const v of this.vehicles) {
-      if (v.ferryLocked && v !== this.playerVehicle) {
+      if (v.destroyed || v === this.playerVehicle) continue;
+      const restingOnDeck =
+        Math.abs(v.x) <= FERRY_DECK_WIDTH / 2 - 0.1 &&
+        Math.abs(v.z - prevFerryZ) <= FERRY_DECK_LENGTH / 2 + 0.9 &&
+        v.y >= FERRY_DECK_Y - 0.7;
+      if (v.ferryLocked || restingOnDeck) {
+        v.ferryLocked = true;
         v.z += deltaZ;
+        v.x = THREE.MathUtils.clamp(v.x, -FERRY_DECK_WIDTH / 2 + 1.8, FERRY_DECK_WIDTH / 2 - 1.8);
+        v.z = THREE.MathUtils.clamp(v.z, ferryZ - FERRY_DECK_LENGTH / 2 + 2.4, ferryZ + FERRY_DECK_LENGTH / 2 - 2.4);
         v.y = FERRY_DECK_Y;
         v.rig.group.position.set(v.x, v.y, v.z);
       }
@@ -9922,11 +10117,12 @@ export class ViceGameEngine {
 
   private releaseFerryNpcsToShore(dock: 'nhabe' | 'binhkhanh'): void {
     for (const v of this.vehicles) {
-      if (v.ferryRole === 'on_ferry' && v !== this.playerVehicle) {
+      // Never auto-drive player-owned or parked vehicles off the ferry!
+      if (v.ferryRole === 'on_ferry' && v !== this.playerVehicle && !v.playerOwned && !v.isParked) {
         v.ferryLocked = false;
         v.ferryRole = 'exiting';
         v.ferryDock = dock;
-        v.ferryExitTargetZ = dock === 'nhabe' ? 405 : 708;
+        v.ferryExitTargetZ = dock === 'nhabe' ? FERRY_EXIT_NHABE_Z : FERRY_EXIT_BK_Z;
       }
     }
   }
@@ -10009,11 +10205,13 @@ export class ViceGameEngine {
       oppTerm.shoreGateOpen = THREE.MathUtils.damp(oppTerm.shoreGateOpen, 0, 5, dt);
       ferry.northFlapAngle = THREE.MathUtils.damp(ferry.northFlapAngle, this.ferryDock === 'nhabe' ? 0 : 1.0, 5, dt);
       ferry.southFlapAngle = THREE.MathUtils.damp(ferry.southFlapAngle, this.ferryDock === 'binhkhanh' ? 0 : 1.0, 5, dt);
+      ferry.bowGateOpen = THREE.MathUtils.damp(ferry.bowGateOpen, 1.0, 6, dt);
       ferry.wakeMat.opacity = THREE.MathUtils.damp(ferry.wakeMat.opacity, 0, 4, dt);
       if (this.ferryTimer <= 0) {
         this.ferryPhase = 'boarding';
-        this.ferryTimer = 14;
-        this.ferryWaitCycleTimer = 30;
+        this.ferryTimer = 15;
+        this.ferryWaitCycleTimer = 28;
+        this.ferryNpcSpawnTimer = 1.8;
         this.populateFerryQueue(this.ferryDock);
       }
     } else if (this.ferryPhase === 'boarding') {
@@ -10021,22 +10219,25 @@ export class ViceGameEngine {
       oppTerm.shoreGateOpen = THREE.MathUtils.damp(oppTerm.shoreGateOpen, 0, 5, dt);
       ferry.northFlapAngle = THREE.MathUtils.damp(ferry.northFlapAngle, this.ferryDock === 'nhabe' ? 0 : 1.0, 5, dt);
       ferry.southFlapAngle = THREE.MathUtils.damp(ferry.southFlapAngle, this.ferryDock === 'binhkhanh' ? 0 : 1.0, 5, dt);
+      ferry.bowGateOpen = THREE.MathUtils.damp(ferry.bowGateOpen, 1.0, 6, dt);
       ferry.wakeMat.opacity = THREE.MathUtils.damp(ferry.wakeMat.opacity, 0, 4, dt);
 
       const playerAboard = this.isPlayerOnFerry();
+      const aboardCount = this.countVehiclesOnFerry();
+
       if (playerAboard) {
         this.ferryPlayerLocked = true;
-        this.ferryTimer -= dt; // 10-14s departure countdown while player is aboard
-        if (this.ferryTimer <= 0) {
+        this.ferryTimer -= dt; // 15s countdown while player is aboard
+        if (this.ferryTimer <= 0 || aboardCount >= FERRY_CAPACITY) {
           this.ferryPhase = 'closing';
           this.ferryTimer = 1.6;
           this.audio.playFerryHorn();
         }
       } else {
         this.ferryPlayerLocked = false;
-        // Auto-cycle every 30s if player isn't aboard
+        this.ferryTimer = Math.max(0, this.ferryTimer - dt);
         this.ferryWaitCycleTimer -= dt;
-        if (this.ferryWaitCycleTimer <= 0) {
+        if (aboardCount >= FERRY_CAPACITY || this.ferryWaitCycleTimer <= 0) {
           this.ferryPhase = 'closing';
           this.ferryTimer = 1.6;
           this.audio.playFerryHorn();
@@ -10047,6 +10248,7 @@ export class ViceGameEngine {
       curTerm.shoreGateOpen = THREE.MathUtils.damp(curTerm.shoreGateOpen, 0, 6, dt);
       ferry.northFlapAngle = THREE.MathUtils.damp(ferry.northFlapAngle, 1.0, 5, dt);
       ferry.southFlapAngle = THREE.MathUtils.damp(ferry.southFlapAngle, 1.0, 5, dt);
+      ferry.bowGateOpen = THREE.MathUtils.damp(ferry.bowGateOpen, 0.0, 7, dt);
       if (this.ferryTimer <= 0) {
         this.ferryPhase = 'crossing';
         this.ferryCrossingElapsed = 0;
@@ -10128,22 +10330,102 @@ export class ViceGameEngine {
       }
     }
 
-    // Apply flap & shore gate rotations smoothly
+    // Apply flap, red-white slatted bow gates & shore gate animations smoothly
     ferry.northFlapPivot.rotation.x = ferry.northFlapAngle * 0.92;
     ferry.southFlapPivot.rotation.x = -ferry.southFlapAngle * 0.92;
+    const gateRaiseY = FERRY_DECK_Y + ferry.bowGateOpen * 3.6;
+    const northGateOpen = this.ferryDock === 'nhabe' && (this.ferryPhase === 'boarding' || this.ferryPhase === 'unloading');
+    const southGateOpen = this.ferryDock === 'binhkhanh' && (this.ferryPhase === 'boarding' || this.ferryPhase === 'unloading');
+    ferry.northBowGate.position.y = northGateOpen ? gateRaiseY : FERRY_DECK_Y;
+    ferry.southBowGate.position.y = southGateOpen ? gateRaiseY : FERRY_DECK_Y;
+    ferry.northBowGate.visible = !northGateOpen || ferry.bowGateOpen < 0.98;
+    ferry.southBowGate.visible = !southGateOpen || ferry.bowGateOpen < 0.98;
     for (const term of terms) {
       const sign = term.id === 'nhabe' ? -1 : 1;
       term.shoreGateLeft.rotation.y = sign * term.shoreGateOpen * 1.45;
       term.shoreGateRight.rotation.y = -sign * term.shoreGateOpen * 1.45;
     }
+    // Gentle river wave bob on moored vessels, passing ferries/boats/canoes & 20 ferry passengers
+    if (pz > 220 && pz < 620) {
+      for (const mf of exp.mooredFerries) {
+        mf.group.position.y = mf.baseY + Math.sin(this.elapsed * 1.35 + mf.phase) * 0.14;
+        mf.group.rotation.z = Math.cos(this.elapsed * 1.0 + mf.phase) * 0.015;
+      }
+      for (const rv of exp.riverVessels) {
+        let nx = rv.group.position.x + rv.dir * rv.speed * dt;
+        if (nx >= rv.maxX) {
+          nx = rv.maxX;
+          rv.dir = -1;
+        } else if (nx <= rv.minX) {
+          nx = rv.minX;
+          rv.dir = 1;
+        }
+        rv.group.position.x = nx;
+        rv.group.position.y = Math.sin(this.elapsed * (rv.kind === 'canoe' ? 3.2 : 1.4) + rv.phase) * rv.bobAmp;
+        rv.group.rotation.y = rv.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
+        rv.group.rotation.z = Math.cos(this.elapsed * (rv.kind === 'canoe' ? 2.4 : 1.05) + rv.phase) * rv.rollAmp;
+        if (rv.wakeMat) {
+          rv.wakeMat.opacity =
+            (rv.kind === 'canoe' ? 0.5 : rv.kind === 'ferry' ? 0.34 : 0.3) +
+            Math.sin(this.elapsed * 4.5 + rv.phase) * 0.07;
+        }
+      }
+      for (const fp of ferry.passengers) {
+        const t = this.elapsed * 2.1 + fp.phase;
+        if (fp.mode === 'walk') {
+          let zNext = fp.rig.group.position.z + fp.dir * fp.speed * dt;
+          if (zNext >= fp.maxZ) {
+            zNext = fp.maxZ;
+            fp.dir = -1;
+          } else if (zNext <= fp.minZ) {
+            zNext = fp.minZ;
+            fp.dir = 1;
+          }
+          fp.rig.group.position.z = zNext;
+          fp.rig.group.rotation.y = fp.dir === 1 ? Math.PI : 0;
+          const sw = Math.sin(t * 2.2) * 0.42;
+          fp.rig.leftLeg.rotation.x = sw;
+          fp.rig.rightLeg.rotation.x = -sw;
+          fp.rig.leftArm.rotation.x = -sw * 0.65;
+          fp.rig.rightArm.rotation.x = sw * 0.65;
+        } else if (fp.mode === 'sit') {
+          // Seated sightseers casually turning heads watching passing ferries & canoes
+          if (fp.rig.headGroup) {
+            fp.rig.headGroup.rotation.y = Math.sin(t * 0.48) * 0.52;
+          }
+          if (fp.rig.torsoGroup) {
+            fp.rig.torsoGroup.rotation.x = Math.sin(t * 0.6) * 0.035;
+          }
+        } else {
+          // Sightseeing passengers gently looking across river & shifting weight
+          if (fp.rig.headGroup) {
+            fp.rig.headGroup.rotation.y = Math.sin(t * 0.55) * 0.42;
+          }
+          fp.rig.leftArm.rotation.x = -0.18 + Math.sin(t * 0.7) * 0.08;
+          fp.rig.rightArm.rotation.x = -0.14 - Math.sin(t * 0.6) * 0.08;
+          fp.rig.group.rotation.y = fp.baseHeading + Math.sin(t * 0.35) * 0.12;
+        }
+      }
+    }
 
-    // 3. Drive queued NPC vehicles onto the ferry during 'boarding' & drive exiting NPCs onto roads!
+    // 3. Drive queued NPC vehicles onto the ferry during 'boarding' (up to 6 total!) & drive exiting NPCs onto roads!
     let bikesOnBoard = 0;
     let carsOnBoard = 0;
     for (const v of this.vehicles) {
-      if (v.ferryRole === 'on_ferry') {
+      if (v.ferryRole === 'on_ferry' && v !== this.playerVehicle) {
         if (isTwoWheelerType(v.type)) bikesOnBoard++;
         else carsOnBoard++;
+      }
+    }
+    const maxTotal = FERRY_CAPACITY - (this.playerVehicle && this.isPlayerOnFerry() ? 1 : 0);
+
+    const toRemove: VehicleEntity[] = [];
+    let q7HighwayCount = 0;
+    let cgHighwayCount = 0;
+    for (const hv of this.vehicles) {
+      if (!hv.destroyed && hv.highwayRoute) {
+        if (hv.highwayRoute.maxZ < 350) q7HighwayCount++;
+        else cgHighwayCount++;
       }
     }
 
@@ -10152,20 +10434,24 @@ export class ViceGameEngine {
       if (v.ferryRole === 'queued_bike' || v.ferryRole === 'queued_car') {
         if (this.ferryPhase === 'boarding' && v.ferryDock === this.ferryDock) {
           const isBike = v.ferryRole === 'queued_bike';
-          if ((isBike && bikesOnBoard < 2) || (!isBike && carsOnBoard < 1)) {
-            const targetX = isBike ? (bikesOnBoard === 0 ? -8.4 : 8.4) : 0.0;
-            const targetZ = ferry.z + (this.ferryDock === 'nhabe' ? -6 + (isBike ? bikesOnBoard * 5 : 4) : 6 - (isBike ? bikesOnBoard * 5 : 4));
+          const curTotal = bikesOnBoard + carsOnBoard;
+          if (curTotal < maxTotal && ((isBike && bikesOnBoard < 4) || (!isBike && carsOnBoard < 2))) {
+            const bikeSide = bikesOnBoard % 2 === 0 ? -7.4 : 7.4;
+            const bikeRow = Math.floor(bikesOnBoard / 2);
+            const targetX = isBike ? bikeSide : 0.0;
+            const slotOffsetZ = isBike ? -7 + bikeRow * 12 : -7 + carsOnBoard * 14;
+            const targetZ = ferry.z + (this.ferryDock === 'nhabe' ? slotOffsetZ : -slotOffsetZ);
             const dx = targetX - v.x;
             const dz = targetZ - v.z;
             const dist = Math.hypot(dx, dz);
-            if (dist < 1.2) {
+            if (dist < 1.3) {
               v.ferryRole = 'on_ferry';
               v.ferryLocked = true;
               v.speed = 0;
               if (isBike) bikesOnBoard++;
               else carsOnBoard++;
             } else {
-              const spd = 6.2 * dt;
+              const spd = 7.0 * dt;
               v.x += (dx / dist) * spd;
               v.z += (dz / dist) * spd;
               v.heading = Math.atan2(-dx, -dz);
@@ -10177,26 +10463,42 @@ export class ViceGameEngine {
         const dir = v.ferryDock === 'nhabe' ? -1 : 1;
         v.speed = 8.5;
         v.z += dir * v.speed * dt;
-        const desiredX = isTwoWheelerType(v.type) ? (dir === -1 ? -4.5 : 4.5) : dir === -1 ? -3.8 : 3.8;
+        // Right-hand lane on exit: North (-Z) = +X, South (+Z) = -X
+        const desiredX = isTwoWheelerType(v.type) ? (dir === -1 ? 4.8 : -4.8) : dir === -1 ? 4.5 : -3.8;
         v.x = THREE.MathUtils.damp(v.x, desiredX, 3.0, dt);
         v.heading = dir === 1 ? Math.PI : 0;
         v.y = this.city.getGroundHeight(v.x, v.z).y;
-        const done = dir === -1 ? v.z <= (v.ferryExitTargetZ ?? 405) : v.z >= (v.ferryExitTargetZ ?? 708);
+        const done = dir === -1 ? v.z <= (v.ferryExitTargetZ ?? FERRY_EXIT_NHABE_Z) : v.z >= (v.ferryExitTargetZ ?? FERRY_EXIT_BK_Z);
         if (done) {
-          // Seamlessly transition into Huỳnh Tấn Phát or Đường Rừng Sác highway traffic!
+          // Cap highway traffic per road to prevent unbounded vehicle leaks and traffic jams
+          if ((dir === -1 && q7HighwayCount >= 4) || (dir === 1 && cgHighwayCount >= 4)) {
+            toRemove.push(v);
+            continue;
+          }
+          if (dir === -1) q7HighwayCount++;
+          else cgHighwayCount++;
           v.ferryRole = undefined;
           v.ferryDock = undefined;
           v.ferryLocked = false;
           v.highwayRoute =
             dir === -1
-              ? { minZ: Q7_START_Z + 12, maxZ: Q7_END_Z - 14, laneX: -4.5, dir: -1, cruiseSpeed: isTwoWheelerType(v.type) ? 12 : 13.5 }
-              : { minZ: CAN_GIO_START_Z + 10, maxZ: 992, laneX: 3.8, dir: 1, cruiseSpeed: isTwoWheelerType(v.type) ? 11.5 : 14 };
+              ? { minZ: Q7_START_Z + 12, maxZ: Q7_END_Z - 14, laneX: 4.5, dir: -1, cruiseSpeed: isTwoWheelerType(v.type) ? 12 : 13.5 }
+              : { minZ: CAN_GIO_START_Z + 10, maxZ: BEACH_304_PLAZA_Z - 16, laneX: -3.8, dir: 1, cruiseSpeed: isTwoWheelerType(v.type) ? 11.5 : 14 };
         }
       }
     }
 
+    if (toRemove.length > 0) {
+      for (const rv of toRemove) {
+        rv.rig.group.parent?.remove(rv.rig.group);
+        if (rv.driverRig) rv.driverRig.group.parent?.remove(rv.driverRig.group);
+        const idx = this.vehicles.indexOf(rv);
+        if (idx !== -1) this.vehicles.splice(idx, 1);
+      }
+    }
+
     // 4. Update Monkey NPCs at Đảo Khỉ (only when player is near Cần Giờ!)
-    if (pz > 660) {
+    if (pz > CAN_GIO_START_Z - 20) {
       for (const mk of exp.monkeys) {
         mk.stateTimer -= dt;
         const distPlayer = Math.hypot(px - mk.x, pz - mk.z);
@@ -10240,7 +10542,7 @@ export class ViceGameEngine {
     }
 
     // 5. Charcoal grill smoke rising from seafood stalls at Biển 30/4
-    if (pz > 930) {
+    if (pz > BEACH_304_PLAZA_Z - 76) {
       this.grillSmokeTimer += dt;
       if (this.grillSmokeTimer >= 0.45) {
         this.grillSmokeTimer = 0;
@@ -10251,19 +10553,20 @@ export class ViceGameEngine {
   }
 
   private getFerryHudState(): import('./types').FerryHudState | null {
-    const px = this.playerVehicle ? this.playerVehicle.x : this.playerX;
     const pz = this.playerVehicle ? this.playerVehicle.z : this.playerZ;
-    if (pz < 415 || pz > 710) return null;
+    if (pz < FERRY_NHABE_BOOTH_Z - 35 || pz > FERRY_BK_BOOTH_Z + 45) return null;
     const onFerry = this.isPlayerOnFerry();
     const booth = this.getActiveBoothCheck();
     const vehicleKind = this.getPlayerVehicleKindForFerry();
+    const vehiclesAboard = this.countVehiclesOnFerry();
+    const countdown = Math.max(0, Math.ceil(this.ferryTimer));
     let prompt: string | null = null;
     if (booth && !booth.paid) {
       prompt = booth.wrongLane
         ? `Vui lòng qua đúng làn xe! · [E] Mua vé ${booth.priceVnd} ($${booth.priceUsd})`
         : `[E] Mua vé ${vehicleKind === 'car' ? 'Ô tô' : 'Xe máy'} · ${booth.priceVnd} ($${booth.priceUsd})`;
     } else if (onFerry && this.ferryPhase === 'boarding') {
-      prompt = `[H] hoặc [Space] Bấm còi khởi hành sớm (${Math.ceil(Math.max(0, this.ferryTimer))}s)`;
+      prompt = `[H] hoặc [Space] Khởi hành ngay (${countdown}s)`;
     } else if (onFerry && this.ferryPhase === 'crossing') {
       prompt = `[Space] Bỏ qua chuyến đi (${Math.ceil(Math.max(0, this.ferryCrossingDuration - this.ferryCrossingElapsed))}s)`;
     }
@@ -10277,9 +10580,11 @@ export class ViceGameEngine {
       wrongLane: booth ? booth.wrongLane : false,
       vehicleKind,
       ticketPaid: booth ? booth.paid : false,
-      ticketPriceVnd: vehicleKind === 'car' ? '25.000đ' : '2.000đ',
-      ticketPriceUsd: vehicleKind === 'car' ? 25 : 2,
-      countdown: Math.max(0, Math.ceil(this.ferryTimer)),
+      ticketPriceVnd: vehicleKind === 'car' ? '25.000đ' : '8.000đ',
+      ticketPriceUsd: vehicleKind === 'car' ? 25 : 8,
+      countdown,
+      vehiclesAboard,
+      capacity: FERRY_CAPACITY,
       crossingProgress: this.ferryPhase === 'crossing' ? THREE.MathUtils.clamp(this.ferryCrossingElapsed / this.ferryCrossingDuration, 0, 1) : 0,
       crossingTimeLeft: Math.max(0, Math.ceil(this.ferryCrossingDuration - this.ferryCrossingElapsed)),
       ferryWaitNextSec: Math.max(0, Math.ceil(this.ferryWaitCycleTimer)),
@@ -10672,11 +10977,7 @@ export class ViceGameEngine {
       pt.life += dt;
       if (pt.life >= pt.maxLife) {
         pt.mesh.visible = false;
-        if (this.particlePool.length < 76) this.particlePool.push(pt.mesh);
-        else {
-          this.scene.remove(pt.mesh);
-          (pt.mesh.material as THREE.Material).dispose();
-        }
+        this.particlePool.push(pt.mesh);
         this.particles.splice(i, 1);
         continue;
       }
@@ -10702,11 +11003,7 @@ export class ViceGameEngine {
       sw.life += dt;
       if (sw.life >= sw.maxLife) {
         sw.mesh.visible = false;
-        if (this.shockwavePool.length < 18) this.shockwavePool.push(sw.mesh);
-        else {
-          this.scene.remove(sw.mesh);
-          (sw.mesh.material as THREE.Material).dispose();
-        }
+        this.shockwavePool.push(sw.mesh);
         this.shockwaves.splice(i, 1);
         continue;
       }
@@ -10720,13 +11017,7 @@ export class ViceGameEngine {
       tr.life -= dt;
       if (tr.life <= 0) {
         tr.line.visible = false;
-        if (this.tracerPool.length < 28) {
-          this.tracerPool.push(tr.line);
-        } else {
-          this.scene.remove(tr.line);
-          tr.line.geometry.dispose();
-          (tr.line.material as THREE.Material).dispose();
-        }
+        this.tracerPool.push(tr.line);
         this.tracers.splice(i, 1);
       }
     }
@@ -10745,7 +11036,7 @@ export class ViceGameEngine {
     if (this.flashLightTimer > 0) {
       this.flashLightTimer -= dt;
       if (this.flashLightTimer <= 0) {
-        this.flashLight.visible = false;
+        this.flashLight.intensity = 0;
       } else {
         this.flashLight.intensity *= Math.pow(0.08, dt);
       }
@@ -10757,8 +11048,7 @@ export class ViceGameEngine {
       db.life -= dt;
       if (db.life <= 0) {
         db.mesh.visible = false;
-        if (this.debrisPool.length < 48) this.debrisPool.push(db.mesh);
-        else this.scene.remove(db.mesh);
+        this.debrisPool.push(db.mesh);
         this.debrisList.splice(i, 1);
         continue;
       }
@@ -11041,8 +11331,8 @@ export class ViceGameEngine {
     this.camRoll = THREE.MathUtils.damp(this.camRoll, targetRoll, 9, dt);
     if (Math.abs(this.camRoll) > 0.0005) this.camera.rotation.z += this.camRoll;
 
-    // Coarse 6m shadow frustum snap eliminates full-city shadow re-rendering every frame while driving fast!
-    const snapStep = 6.0;
+    // Coarse 12m shadow frustum snap cuts full-city shadow redraws in half while driving fast!
+    const snapStep = 12.0;
     const snapX = Math.round(px / snapStep) * snapStep;
     const snapZ = Math.round(pz / snapStep) * snapStep;
     this.shadowMoved = snapX !== this.prevShadowSnapX || snapZ !== this.prevShadowSnapZ;
@@ -11065,14 +11355,14 @@ export class ViceGameEngine {
     if (!this.isSoftwareGl && this.phase === 'playing') {
       this.fpsAccum += realDt;
       this.fpsFrames += 1;
-      if (this.fpsAccum >= 1.5) {
+      if (this.fpsAccum >= 1.0) {
         const avgFps = this.fpsFrames / this.fpsAccum;
         this.fpsAccum = 0;
         this.fpsFrames = 0;
-        if (avgFps < 38) {
+        if (avgFps < 46) {
           this.lowFpsStreak += 1;
           this.highFpsStreak = 0;
-          if (!this.autoDisableBloom && this.settings.bloomEnabled && this.lowFpsStreak >= 2) {
+          if (!this.autoDisableBloom && this.settings.bloomEnabled && this.lowFpsStreak >= 1) {
             this.autoDisableBloom = true;
             this.lowFpsStreak = 0;
           }
@@ -11249,17 +11539,17 @@ export class ViceGameEngine {
     }
 
     this.hudTimer += realDt;
-    const hudInterval = this.isAiming || this.crosshairTarget !== 'none' ? 0.05 : 0.14;
+    const hudInterval = this.isAiming || this.crosshairTarget !== 'none' ? 0.06 : 0.22;
     if (this.hudTimer >= hudInterval) {
       this.hudTimer = 0;
       this.emitHud();
     }
 
-    // Update shadows only on coarse frustum snap or at 6 Hz so high-speed driving stays silky smooth!
+    // Update shadows only on coarse frustum snap or at 2.5 Hz so high-speed driving stays silky smooth!
     if (
       !this.isSoftwareGl &&
       this.settings.shadowsEnabled &&
-      (this.shadowMoved || this.frameCounter % 10 === 0)
+      (this.shadowMoved || this.frameCounter % 24 === 0)
     ) {
       this.renderer.shadowMap.needsUpdate = true;
     }
@@ -11379,8 +11669,8 @@ export class ViceGameEngine {
 
     // Southern Expansion minimap landmarks & live moving Ferry icon
     entities.push(
-      { x: 0, z: 468, type: 'ferry_terminal', color: '#38bdf8' },
-      { x: 0, z: 644, type: 'ferry_terminal', color: '#38bdf8' },
+      { x: 0, z: (FERRY_NHABE_WAIT_MIN_Z + FERRY_NHABE_WAIT_MAX_Z) / 2, type: 'ferry_terminal', color: '#38bdf8' },
+      { x: 0, z: (FERRY_BK_WAIT_MIN_Z + FERRY_BK_WAIT_MAX_Z) / 2, type: 'ferry_terminal', color: '#38bdf8' },
       { x: 0, z: this.city.expansion.ferry.z, type: 'ferry', color: '#facc15' },
       { x: MONKEY_ISLAND_POS.x, z: MONKEY_ISLAND_POS.z, type: 'monkey_island', color: '#a16207' },
       { x: MEMORIAL_POS.x, z: MEMORIAL_POS.z, type: 'memorial', color: '#ef4444' },

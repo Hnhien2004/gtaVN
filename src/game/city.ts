@@ -165,7 +165,7 @@ export interface BuiltCity {
   isOnBridge: (x: number, z: number) => boolean;
   getWaterSurfaceY: (x: number, z: number, time: number) => number;
   getDistrictName: (x: number, z: number) => string;
-  getGroundHeight: (x: number, z: number) => { y: number; slopeBoost: number; onRamp: boolean };
+  getGroundHeight: (x: number, z: number, currentY?: number) => { y: number; slopeBoost: number; onRamp: boolean };
   queryColliders: (x: number, z: number, radius: number) => BoxCollider[];
   queryPropColliders: (x: number, z: number, radius: number) => CylinderCollider[];
 }
@@ -349,6 +349,17 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
          // Turquoise crest & whitewater bank shimmer
          float foam = smoothstep(0.28, 0.46, vWaveH + r1 * 0.14) * (1.0 - shoreBand * 0.62);
          waterCol = mix(waterCol, vec3(0.9, 0.98, 1.0), foam * 0.34);
+
+         // Smooth alluvial silt-brown water tint for Sông Soài Rạp (Phà Bình Khánh)
+         float srMask = smoothstep(332.0, 358.0, vWorldPos.z) * (1.0 - smoothstep(474.0, 504.0, vWorldPos.z));
+         if (srMask > 0.001) {
+           vec3 siltShallow = vec3(0.56, 0.43, 0.25);
+           vec3 siltDeep = vec3(0.39, 0.29, 0.16);
+           float srBank = clamp(min(abs(vWorldPos.z - 356.0), abs(vWorldPos.z - 476.0)) / 26.0, 0.0, 1.0);
+           vec3 siltBase = mix(siltShallow, siltDeep, srBank);
+           vec3 siltLit = mix(siltBase, uSkyTint * 0.72, fresnel * 0.32) + uSunColor * (specTight * 0.7 + specBroad * 0.22);
+           waterCol = mix(waterCol, siltLit, srMask * 0.92);
+         }
 
          diffuseColor.rgb = waterCol;`
       );
@@ -941,7 +952,7 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
     neonTrimMats.push(m);
     return m;
   });
-  const sharedGlassWallMat = new THREE.MeshPhysicalMaterial({
+  const sharedGlassWallMat = new THREE.MeshStandardMaterial({
     map: textures.glassTower.map,
     emissiveMap: textures.glassTower.emissiveMap,
     roughnessMap: textures.glassTower.roughnessMap,
@@ -949,11 +960,9 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
     bumpScale: 0.08,
     emissive: 0xffffff,
     emissiveIntensity: 0.55,
-    roughness: 1.0,
-    metalness: 0.84,
-    clearcoat: 0.92,
-    clearcoatRoughness: 0.07,
-    envMapIntensity: 1.85,
+    roughness: 0.12,
+    metalness: 0.88,
+    envMapIntensity: 1.9,
   });
   buildingEmissiveMats.push(sharedGlassWallMat);
   const sharedFacadeMats = textures.facades.map((fp) => {
@@ -1605,7 +1614,11 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
   });
 
   // Southern Open-World Expansion: Quận 7 - Nhà Bè -> Phà Bình Khánh -> Cần Giờ
-  const expansion = buildWorldExpansion(textures.roadStraight, textures.vietnamFlag);
+  const expansion = buildWorldExpansion(
+    textures.roadStraight,
+    textures.vietnamFlag,
+    textures.contactShadow
+  );
   group.add(expansion.group);
   for (const c of expansion.colliders) colliders.push(c);
   for (const p of expansion.propColliders) propColliders.push(p);
@@ -1698,7 +1711,8 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
 
   const getGroundHeight = (
     x: number,
-    z: number
+    z: number,
+    currentY?: number
   ): { y: number; slopeBoost: number; onRamp: boolean } => {
     // Elevated arched decks of Cầu Ba Son & Cầu Thủ Thiêm
     if (x >= BRIDGE_START_X && x <= BRIDGE_END_X) {
@@ -1720,13 +1734,14 @@ export function buildViceCity(textures: ProceduralTexturePack): BuiltCity {
     if (isOnPierOrDock(x, z)) {
       return { y: 0.32, slopeBoost: 0, onRamp: false };
     }
-    // Southern Expansion ground (Huỳnh Tấn Phát, ramps, live Ferry deck, Cần Giờ, Biển 30/4)
+    // Southern Expansion ground (Huỳnh Tấn Phát, ramps, live Ferry deck/stairs/balcony, Cần Giờ, Biển 30/4)
     const expY = getExpansionGroundHeight(
       x,
       z,
       expansion.ferry.z,
       expansion.ferry.northFlapAngle < 0.35,
-      expansion.ferry.southFlapAngle < 0.35
+      expansion.ferry.southFlapAngle < 0.35,
+      currentY
     );
     if (expY !== null) {
       return { y: expY, slopeBoost: 0, onRamp: false };

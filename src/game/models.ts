@@ -151,13 +151,10 @@ export function createVehicleModel(
           metalness: 0.38,
           envMapIntensity: 1.25,
         })
-      : new THREE.MeshPhysicalMaterial({
+      : new THREE.MeshStandardMaterial({
           color: primaryColor,
-          roughness: 0.16,
-          metalness: 0.72,
-          clearcoat: 1.0,
-          clearcoatRoughness: 0.08,
-          reflectivity: 0.95,
+          roughness: 0.14,
+          metalness: 0.78,
           envMapIntensity: 1.85,
         });
 
@@ -193,11 +190,7 @@ export function createVehicleModel(
     roughness: 0.2,
   });
 
-  const chromeMat = new THREE.MeshStandardMaterial({
-    color: 0xeef2f7,
-    roughness: 0.14,
-    metalness: 0.96,
-  });
+  const chromeMat = getCachedStdMat('vchrome', 0xeef2f7, 0.14, 0.96);
 
   const wheels: THREE.Object3D[] = [];
   const frontSteerPivots: THREE.Object3D[] = [];
@@ -227,7 +220,7 @@ export function createVehicleModel(
     const fairing = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.48, 0.72), paintMat);
     fairing.position.set(0, 0.92, -0.68);
     fairing.rotation.x = 0.26;
-    fairing.castShadow = true;
+    fairing.castShadow = false;
     bodyTilt.add(fairing);
 
     const wind = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.34, 0.08), glassMat);
@@ -367,7 +360,7 @@ export function createVehicleModel(
     // Flat step-through footboard deck
     const floorboard = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.1, 0.92), darkPlasticMat);
     floorboard.position.set(0, 0.4, -0.06);
-    floorboard.castShadow = true;
+    floorboard.castShadow = false;
     bodyTilt.add(floorboard);
 
     // Side body fairing flares + rear storage box
@@ -497,7 +490,7 @@ export function createVehicleModel(
     const fairing = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.52, 0.76), paintMat);
     fairing.position.set(0, 0.9, -0.72);
     fairing.rotation.x = 0.3;
-    fairing.castShadow = true;
+    fairing.castShadow = false;
     const sideWingLeft = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.04, 0.26), carbonMat);
     sideWingLeft.position.set(-0.36, 0.86, -0.74);
     sideWingLeft.rotation.z = -0.22;
@@ -722,7 +715,7 @@ export function createVehicleModel(
       // Massive V8 engine block at rear + welded steel safety fan cage
       const engine = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.72, 0.92), trimMat);
       engine.position.set(0, 0.86, 1.55);
-      engine.castShadow = true;
+      engine.castShadow = false;
       bodyTilt.add(engine);
 
       const cageRingGeo = new THREE.TorusGeometry(1.18, 0.048, 8, 20);
@@ -985,7 +978,7 @@ export function createVehicleModel(
       // Upper Flybridge deck + open helm + radar arch + sat-com domes
       const flyDeck = new THREE.Mesh(new THREE.BoxGeometry(bw * 0.72, 0.24, 5.6), paintMat);
       flyDeck.position.set(0, 3.0, 0.8);
-      flyDeck.castShadow = true;
+      flyDeck.castShadow = false;
       const flyWindshield = new THREE.Mesh(new THREE.BoxGeometry(bw * 0.64, 0.56, 0.1), glassMat);
       flyWindshield.position.set(0, 3.38, -1.55);
       flyWindshield.rotation.x = -0.45;
@@ -1192,7 +1185,7 @@ export function createVehicleModel(
         hullWhiteMat
       );
       gunwale.position.set(sx, 0.98, 0.85);
-      gunwale.castShadow = true;
+      gunwale.castShadow = false;
       bodyTilt.add(gunwale);
     }
     const transom = new THREE.Mesh(new THREE.BoxGeometry(bw * 0.92, 0.48, 0.28), hullWhiteMat);
@@ -1380,7 +1373,7 @@ export function createVehicleModel(
       for (const sz of [-bl * 0.46, -bl * 0.14, bl * 0.18, bl * 0.46]) {
         const pil = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.38, 0.16), upperWhiteMat);
         pil.position.set(sx, 2.22, sz);
-        pil.castShadow = true;
+        pil.castShadow = false;
         bodyTilt.add(pil);
       }
     }
@@ -1638,7 +1631,7 @@ export function createVehicleModel(
       paintMat
     );
     skin.position.set(opts.side * 0.008, -opts.lowerH * 0.5, opts.doorL * 0.5);
-    skin.castShadow = true;
+    skin.castShadow = false;
     pivot.add(skin);
 
     // Optional livery stripe on door (e.g. CSGT gold/red or Taxi checkered band)
@@ -2808,7 +2801,7 @@ export function createCharacterModel(
 
   const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.165, 20, 16), skinMat);
   cranium.scale.set(0.92, 1.12, 0.98);
-  cranium.castShadow = true;
+  cranium.castShadow = false;
   headGroup.add(cranium);
 
   // Subtle sculpted jaw / chin contour for realistic portrait silhouette
@@ -3088,12 +3081,7 @@ export function createCharacterModel(
     const gun = new THREE.Group();
     gun.position.set(0.034, -0.53, -0.05);
     gun.rotation.x = -Math.PI / 2;
-    const gunMat = new THREE.MeshPhysicalMaterial({
-      color: 0x252a36,
-      roughness: 0.24,
-      metalness: 0.88,
-      clearcoat: 0.35,
-    });
+    const gunMat = getCachedStdMat('gun_body', 0x252a36, 0.22, 0.88);
     const chromePart = getCachedStdMat('gun_chrome', 0xd3dbe6, 0.2, 0.94);
     const gripMat = getCachedStdMat('gun_grip', 0x15171e, 0.72, 0.2);
 
@@ -3538,7 +3526,7 @@ export function createLifeguardTower(): THREE.Group {
   const stair = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.18, 4.4), woodMat);
   stair.position.set(-1.1, 1.8, 2.75);
   stair.rotation.x = 0.86;
-  stair.castShadow = true;
+  stair.castShadow = false;
   g.add(stair);
 
   const booth = new THREE.Mesh(
@@ -3866,7 +3854,7 @@ export function createMuscleBeachGym(): THREE.Group {
       const plate = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.09, 12), plateMat);
       plate.rotation.z = Math.PI / 2;
       plate.position.set(px, 1.22, -0.55);
-      plate.castShadow = true;
+      plate.castShadow = false;
       bGroup.add(plate);
     });
     bGroup.add(frame, cushion, bar);
@@ -4036,22 +4024,21 @@ function createChopperGunner(role: 'mg' | 'sniper'): ChopperGunnerRig {
  */
 export function createPoliceChopper(): PoliceChopperRig {
   const group = new THREE.Group();
-  const hullMat = new THREE.MeshPhysicalMaterial({
+  const hullMat = new THREE.MeshStandardMaterial({
     color: 0x2a4572,
-    roughness: 0.28,
-    metalness: 0.62,
-    clearcoat: 0.85,
-    clearcoatRoughness: 0.14,
+    roughness: 0.24,
+    metalness: 0.68,
+    envMapIntensity: 1.5,
     emissive: 0x000000,
     emissiveIntensity: 0,
   });
   const bellyMat = new THREE.MeshStandardMaterial({ color: 0x4f6a94, roughness: 0.38, metalness: 0.42 });
   const stripeMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.3, metalness: 0.25 });
-  const glassMat = new THREE.MeshPhysicalMaterial({
+  const glassMat = new THREE.MeshStandardMaterial({
     color: 0x1a3f68,
-    roughness: 0.06,
-    metalness: 0.45,
-    clearcoat: 1.0,
+    roughness: 0.08,
+    metalness: 0.55,
+    envMapIntensity: 1.5,
     transparent: true,
     opacity: 0.68,
   });

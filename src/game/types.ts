@@ -865,6 +865,8 @@ export interface FerryHudState {
   ticketPriceVnd: string;
   ticketPriceUsd: number;
   countdown: number;
+  vehiclesAboard: number;
+  capacity: number;
   crossingProgress: number; // 0..1
   crossingTimeLeft: number;
   ferryWaitNextSec: number;

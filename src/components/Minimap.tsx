@@ -1,4 +1,21 @@
 import { useEffect, useRef } from 'react';
+import {
+  BEACH_304_PLAZA_Z,
+  BEACH_304_SEAWALL_Z,
+  BEACH_304_WATER_Z,
+  CAN_GIO_START_Z,
+  FERRY_NORTH_START_Z,
+  FERRY_SOUTH_END_Z,
+  HTP_WIDTH,
+  MEMORIAL_POS,
+  MONKEY_ISLAND_POS,
+  Q7_CROSS_ZS,
+  Q7_END_Z,
+  Q7_START_Z,
+  RIVER_SR_NORTH_Z,
+  RIVER_SR_SOUTH_Z,
+  RUNG_SAC_WIDTH,
+} from '../game/expansion';
 import { MinimapFrame } from '../game/types';
 
 interface MinimapProps {
@@ -99,6 +116,43 @@ export function Minimap({ getFrame }: MinimapProps) {
       ctx.fillRect(toX(15), toY(-55), 40 * scale, 40 * scale);
       ctx.fillStyle = '#a85a3a';
       ctx.fillRect(toX(17), toY(20), 36 * scale, 28 * scale);
+
+      // --- Southern Expansion: Quận 7, Sông Soài Rạp, Bến phà Bình Khánh, Cần Giờ & Biển 30/4 ---
+      // Zone 1: Quận 7 landmass & Huỳnh Tấn Phát avenue
+      ctx.fillStyle = '#3f4a3b';
+      ctx.fillRect(toX(-130), toY(Q7_START_Z), 260 * scale, (Q7_END_Z - Q7_START_Z) * scale);
+      ctx.fillStyle = '#626877';
+      ctx.fillRect(toX(-HTP_WIDTH / 2), toY(Q7_START_Z - 2), HTP_WIDTH * scale, (Q7_END_Z - Q7_START_Z + 4) * scale);
+      for (const cz of Q7_CROSS_ZS) {
+        ctx.fillRect(toX(-122), toY(cz - 7), 244 * scale, 14 * scale);
+      }
+
+      // Zone 2: Nhà Bè & Bình Khánh concrete ferry aprons + Sông Soài Rạp river channel
+      ctx.fillStyle = '#6b7280';
+      ctx.fillRect(toX(-44), toY(FERRY_NORTH_START_Z), 88 * scale, (RIVER_SR_NORTH_Z - FERRY_NORTH_START_Z) * scale);
+      ctx.fillRect(toX(-44), toY(RIVER_SR_SOUTH_Z), 88 * scale, (FERRY_SOUTH_END_Z - RIVER_SR_SOUTH_Z) * scale);
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(toX(-19), toY(FERRY_NORTH_START_Z), 38 * scale, (RIVER_SR_NORTH_Z - FERRY_NORTH_START_Z - 4) * scale);
+      ctx.fillRect(toX(-19), toY(RIVER_SR_SOUTH_Z + 4), 38 * scale, (FERRY_SOUTH_END_Z - RIVER_SR_SOUTH_Z - 4) * scale);
+      ctx.fillStyle = '#126e84';
+      ctx.fillRect(toX(-420), toY(RIVER_SR_NORTH_Z), 900 * scale, (RIVER_SR_SOUTH_Z - RIVER_SR_NORTH_Z) * scale);
+
+      // Zone 3: Cần Giờ mangrove forest, Đường Rừng Sác, Đảo Khỉ & Memorial spurs, Biển 30/4
+      ctx.fillStyle = '#2d442b';
+      ctx.fillRect(toX(-190), toY(CAN_GIO_START_Z), 380 * scale, (BEACH_304_SEAWALL_Z - CAN_GIO_START_Z) * scale);
+      ctx.fillStyle = '#5a4d41'; // dark sand beach 30/4
+      ctx.fillRect(toX(-170), toY(BEACH_304_SEAWALL_Z), 340 * scale, (BEACH_304_WATER_Z - BEACH_304_SEAWALL_Z) * scale);
+      ctx.fillStyle = '#626877'; // Đường Rừng Sác
+      ctx.fillRect(toX(-RUNG_SAC_WIDTH / 2), toY(CAN_GIO_START_Z), RUNG_SAC_WIDTH * scale, (BEACH_304_PLAZA_Z + 6 - CAN_GIO_START_Z) * scale);
+      ctx.fillRect(toX(-62), toY(MONKEY_ISLAND_POS.z - 4.5), 56 * scale, 9 * scale);
+      ctx.fillRect(toX(6), toY(MEMORIAL_POS.z - 4.5), 52 * scale, 9 * scale);
+      ctx.fillRect(toX(-90), toY(BEACH_304_PLAZA_Z - 11), 180 * scale, 22 * scale);
+      ctx.fillStyle = '#8f7a56';
+      ctx.beginPath();
+      ctx.arc(toX(MONKEY_ISLAND_POS.x), toY(MONKEY_ISLAND_POS.z), 28 * scale, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#a8a29e';
+      ctx.fillRect(toX(MEMORIAL_POS.x - 32), toY(MEMORIAL_POS.z - 31), 64 * scale, 62 * scale);
 
       // Landmark 81 gold/cyan diamond emblem
       if (frame.landmark81) {
@@ -256,13 +310,16 @@ export function Minimap({ getFrame }: MinimapProps) {
         } else if (e.type === 'ferry_terminal') {
           ctx.fillStyle = '#38bdf8';
           ctx.beginPath();
-          ctx.arc(ex, ey, 5.4, 0, Math.PI * 2);
+          ctx.arc(ex, ey, 6.2, 0, Math.PI * 2);
           ctx.fill();
-          ctx.fillStyle = '#061522';
-          ctx.font = 'bold 8px "Chakra Petch", sans-serif';
+          ctx.strokeStyle = '#fef08a';
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+          ctx.fillStyle = '#04121f';
+          ctx.font = 'bold 8.5px "Chakra Petch", sans-serif';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText('P', ex, ey + 0.5);
+          ctx.fillText('B', ex, ey + 0.5);
         } else if (e.type === 'monkey_island') {
           ctx.fillStyle = '#d97706';
           ctx.beginPath();
@@ -286,13 +343,13 @@ export function Minimap({ getFrame }: MinimapProps) {
         } else if (e.type === 'beach_304') {
           ctx.fillStyle = '#06b6d4';
           ctx.beginPath();
-          ctx.arc(ex, ey, 5.2, 0, Math.PI * 2);
+          ctx.arc(ex, ey, 5.6, 0, Math.PI * 2);
           ctx.fill();
           ctx.fillStyle = '#061522';
-          ctx.font = 'bold 7.5px "Chakra Petch", sans-serif';
+          ctx.font = 'bold 6.5px "Chakra Petch", sans-serif';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText('B', ex, ey + 0.5);
+          ctx.fillText('30', ex, ey + 0.5);
         } else if (e.type === 'store') {
           ctx.fillStyle = '#ffc83d';
           ctx.fillRect(ex - 4.5, ey - 4.5, 9, 9);

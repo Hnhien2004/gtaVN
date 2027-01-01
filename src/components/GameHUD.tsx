@@ -7,6 +7,7 @@ import {
   Crosshair,
   Droplets,
   Flame,
+  Gauge,
   Hand,
   Heart,
   Lightbulb,
@@ -64,6 +65,7 @@ interface GameHUDProps {
   onReload: () => void;
   onTimeChange: (mode: TimeOfDay) => void;
   onToggleWeather: () => void;
+  onCycleGraphicsPreset: () => void;
   onWeaponChange: (w: WeaponId) => void;
   onRestart: () => void;
   onVehicleToggle: () => void;
@@ -82,6 +84,7 @@ interface GameHUDProps {
   onBuyFerryTicket: () => void;
   onFerryEarlyDepart: () => void;
   onSkipFerry: () => void;
+  onTeleportFerry: () => void;
   onTriggerChase: () => void;
   onSwitchCharacter: () => void;
   onCycleCamera: () => void;
@@ -110,6 +113,13 @@ const CAM_LABEL = {
   hood: 'Mui Xe',
 };
 
+const GRAPHICS_LABEL: Record<GameSettings['graphicsPreset'], string> = {
+  low: 'Thấp',
+  medium: 'Vừa',
+  high: 'Cao',
+  ultra: 'Siêu',
+};
+
 export function GameHUD({
   hud,
   settings,
@@ -122,6 +132,7 @@ export function GameHUD({
   onReload,
   onTimeChange,
   onToggleWeather,
+  onCycleGraphicsPreset,
   onWeaponChange,
   onRestart,
   onVehicleToggle,
@@ -140,6 +151,7 @@ export function GameHUD({
   onBuyFerryTicket,
   onFerryEarlyDepart,
   onSkipFerry,
+  onTeleportFerry,
   onTriggerChase,
   onSwitchCharacter,
   onCycleCamera,
@@ -557,6 +569,15 @@ export function GameHUD({
             <Camera className="h-3.5 w-3.5" />
             <span className="hidden lg:inline">{CAM_LABEL[hud.cameraMode]}</span>
           </button>
+          <button
+            type="button"
+            onClick={onTeleportFerry}
+            title="Dịch chuyển nhanh tới Bến Phà Nhà Bè (Bình Khánh)"
+            className="flex h-8 items-center gap-1 rounded px-2 text-xs text-[#fde047] hover:bg-white/10 hover:text-white whitespace-nowrap cursor-pointer"
+          >
+            <Ship className="h-3.5 w-3.5" />
+            <span className="hidden lg:inline">Tới Phà</span>
+          </button>
           <div className="relative">
             <button
               type="button"
@@ -663,6 +684,15 @@ export function GameHUD({
           >
             <CloudRain className="h-3.5 w-3.5" />
             <span className="hidden lg:inline">{hud.weather === 'rain' ? 'Mưa Rào' : 'Nắng'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={onCycleGraphicsPreset}
+            title={`Đổi mức đồ họa (Hiện tại: ${GRAPHICS_LABEL[settings.graphicsPreset]})`}
+            className="flex h-8 items-center gap-1 rounded px-2 text-xs text-white/80 hover:bg-white/10 hover:text-white whitespace-nowrap cursor-pointer"
+          >
+            <Gauge className="h-3.5 w-3.5" />
+            <span className="hidden lg:inline">Đồ họa: {GRAPHICS_LABEL[settings.graphicsPreset]}</span>
           </button>
           <button
             type="button"
@@ -1013,15 +1043,35 @@ export function GameHUD({
                 <span>{hud.ferry.prompt}</span>
               </button>
             )}
-            {hud.ferry && hud.ferry.onFerry && hud.ferry.phase === 'boarding' && (
-              <button
-                type="button"
-                onClick={onFerryEarlyDepart}
-                className="font-display flex items-center gap-1.5 rounded-lg border border-[#facc15]/80 bg-[#1e1a05]/94 px-4 py-2 text-xs font-bold text-[#fde047] shadow-lg whitespace-nowrap cursor-pointer"
-              >
-                <Ship className="h-4 w-4" />
-                <span>{hud.ferry.prompt}</span>
-              </button>
+            {hud.ferry && hud.ferry.phase === 'boarding' && (
+              <div className="flex flex-col items-center gap-1.5">
+                <div className="flex items-center gap-2 rounded-lg border border-[#38bdf8]/60 bg-[#061826]/92 px-3.5 py-1.5 text-xs font-semibold text-[#e0f2fe] shadow-md">
+                  <Ship className="h-3.5 w-3.5 text-[#38bdf8]" />
+                  <span>
+                    Xe trên phà:{' '}
+                    <span className="font-mono-num font-bold text-[#4ade80]">
+                      {hud.ferry.vehiclesAboard}/{hud.ferry.capacity}
+                    </span>
+                  </span>
+                  <span className="text-white/35">·</span>
+                  <span>
+                    Đếm ngược:{' '}
+                    <span className="font-mono-num font-bold text-[#fde047]">
+                      {hud.ferry.onFerry ? hud.ferry.countdown : hud.ferry.ferryWaitNextSec}s
+                    </span>
+                  </span>
+                </div>
+                {hud.ferry.onFerry && (
+                  <button
+                    type="button"
+                    onClick={onFerryEarlyDepart}
+                    className="font-display flex items-center gap-1.5 rounded-lg border border-[#facc15]/80 bg-[#1e1a05]/94 px-4 py-2 text-xs font-bold text-[#fde047] shadow-lg whitespace-nowrap cursor-pointer"
+                  >
+                    <Ship className="h-4 w-4" />
+                    <span>{hud.ferry.prompt}</span>
+                  </button>
+                )}
+              </div>
             )}
             {hud.ferry && hud.ferry.onFerry && hud.ferry.phase === 'crossing' && (
               <div className="flex flex-col items-center gap-1.5 rounded-lg border border-[#38bdf8]/60 bg-[#061826]/94 px-4 py-2.5 text-center shadow-lg">

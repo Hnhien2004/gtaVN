@@ -12,6 +12,7 @@ import {
   Music,
   Phone,
   Save,
+  Ship,
   Signal,
   Smartphone,
   Users,
@@ -45,6 +46,7 @@ interface PhoneOverlayProps {
   onMuteToggle: () => void;
   onSwitchCharacter: () => void;
   onSaveGame: () => void;
+  onTeleportFerry: () => void;
 }
 
 export function PhoneOverlay({
@@ -60,6 +62,7 @@ export function PhoneOverlay({
   onMuteToggle,
   onSwitchCharacter,
   onSaveGame,
+  onTeleportFerry,
 }: PhoneOverlayProps) {
   const [app, setApp] = useState<PhoneApp>('home');
   const [shutterFlash, setShutterFlash] = useState(false);
@@ -254,6 +257,17 @@ export function PhoneOverlay({
             <div className="text-[11px] font-semibold text-white/65">
               Danh bạ khẩn cấp & gọi xe nhanh
             </div>
+            <button
+              type="button"
+              onClick={onTeleportFerry}
+              className="flex w-full items-center gap-2.5 rounded-lg border border-[#fde047]/45 bg-[#231f0a] px-3 py-2.5 text-left hover:bg-[#332c0e] cursor-pointer"
+            >
+              <Ship className="h-4 w-4 text-[#fde047]" />
+              <div>
+                <div className="text-xs font-bold text-[#fef08a]">Tới Bến Phà Nhà Bè</div>
+                <div className="text-[10px] text-white/60">Dịch chuyển nhanh đến trạm vé Phà Bình Khánh</div>
+              </div>
+            </button>
             <button
               type="button"
               onClick={() => onCallService('personal')}

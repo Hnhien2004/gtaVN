@@ -8,7 +8,7 @@ import { ShowroomModal } from './components/ShowroomModal';
 import { TitleOverlay } from './components/TitleOverlay';
 import { WashModal } from './components/WashModal';
 import { ViceGameEngine } from './game/engine';
-import { GameSettings, loadSettings } from './game/settings';
+import { applyGraphicsPreset, GameSettings, GraphicsPreset, loadSettings, saveSettings } from './game/settings';
 import { HudSnapshot, MinimapFrame, SAIGON_LANDMARKS, TimeOfDay, TouchInputState } from './game/types';
 
 const INITIAL_HUD: HudSnapshot = {
@@ -155,7 +155,19 @@ export default function App() {
 
   const handleApplySettings = useCallback((next: GameSettings) => {
     setSettings(next);
+    saveSettings(next);
     engineRef.current?.applySettings(next);
+  }, []);
+
+  const handleCycleGraphicsPreset = useCallback(() => {
+    const order: GraphicsPreset[] = ['low', 'medium', 'high', 'ultra'];
+    setSettings((prev) => {
+      const nextPreset = order[(order.indexOf(prev.graphicsPreset) + 1) % order.length];
+      const next = applyGraphicsPreset(prev, nextPreset);
+      saveSettings(next);
+      engineRef.current?.applySettings(next);
+      return next;
+    });
   }, []);
 
   const handleOpenSettings = useCallback(() => {
@@ -211,6 +223,7 @@ export default function App() {
           onReload={() => engineRef.current?.startReload()}
           onTimeChange={handleTimeChange}
           onToggleWeather={() => engineRef.current?.toggleWeather()}
+          onCycleGraphicsPreset={handleCycleGraphicsPreset}
           onWeaponChange={(w) => engineRef.current?.setWeapon(w)}
           onRestart={() => engineRef.current?.restartGame()}
           onVehicleToggle={() => engineRef.current?.triggerVehicleToggle()}
@@ -229,6 +242,7 @@ export default function App() {
           onBuyFerryTicket={() => engineRef.current?.tryBuyFerryTicket()}
           onFerryEarlyDepart={() => engineRef.current?.triggerFerryEarlyDepart()}
           onSkipFerry={() => engineRef.current?.skipFerryCrossing()}
+          onTeleportFerry={() => engineRef.current?.teleportToFerry()}
           onTriggerChase={() => engineRef.current?.spawnQuickPoliceChase()}
           onSwitchCharacter={() => engineRef.current?.switchCharacter()}
           onCycleCamera={() => engineRef.current?.cycleCameraMode()}
@@ -309,6 +323,7 @@ export default function App() {
           onMuteToggle={handleMuteToggle}
           onSwitchCharacter={() => engineRef.current?.switchCharacter()}
           onSaveGame={() => engineRef.current?.saveGame(true)}
+          onTeleportFerry={() => engineRef.current?.teleportToFerry()}
         />
       )}
 
